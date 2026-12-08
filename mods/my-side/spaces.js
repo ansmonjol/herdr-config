@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, nextCommand, notify } from "herdr";
-import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf } from "./lago.js";
+import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf, inUse } from "./lago.js";
 import { archive, archived, clean, herdrWorktrees, isFrontWorktree, record, restore, stopContainer } from "./archive.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -46,7 +46,7 @@ const repoName = (common) => {
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// Places looked at together (two git runs, then four, each). All at once, a few hundred spaces
+// Places looked at together (three git runs, then two, each; four here). All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
@@ -170,8 +170,9 @@ export class SpaceList {
         } else if (c === "clean") {
           cx.spawn(async () => {
             try {
-              const { removed, failed } = await clean();
-              notify({ title: failed ? "Clean: some folders stayed" : "Clean done", body: `${removed} worktree folder${removed === 1 ? "" : "s"} deleted${failed ? `, ${failed} failed (still listed)` : ""}. Branches stay.`, level: failed ? "warning" : "success" });
+              const { removed, failed, busy } = await clean(() => this.liveFolders());
+              const kept = [failed ? `${failed} failed` : "", busy ? `${busy} open in a space` : ""].filter(Boolean).join(", ");
+              notify({ title: kept ? "Clean: some folders stayed" : "Clean done", body: `${removed} worktree folder${removed === 1 ? "" : "s"} deleted${kept ? `; ${kept} (still listed)` : ""}. Branches stay.`, level: kept ? "warning" : "success" });
             } catch (e) {
               notify({ title: "Clean failed", body: String(e?.message ?? e), level: "error" });
             }
@@ -189,7 +190,9 @@ export class SpaceList {
     const ready = ms.find((m) => (m.name ?? null) === null)?.layout === "ready";
     if (ready && this.localReady) {
       const ids = new Set(sp.map((s) => s.id));
+      const live = this.liveFolders(sp);
       for (const e of vanished(this.known, ids, this.settling)) {
+        if (inUse(e.folder, live)) continue; // another space still works there
         const front = this.known.get(e.id)?.front;
         record(e);
         if (front) cx.spawn(async () => { await stopContainer(e.folder); });
@@ -205,6 +208,12 @@ export class SpaceList {
       if (!g) continue;
       this.known.set(s.id, { name: s.name, folder: g.top || s.folder, branch: g.branch, linked: g.linked, repoMain: g.repoMain, dirty: g.dirty, color: colors[s.id], front: isFrontWorktree(g) });
     }
+  }
+
+  // Where the local spaces are: made and now (first terminal's folder).
+  liveFolders(sp = spaces()) {
+    const ps = panes();
+    return sp.filter((s) => !s.machine).flatMap((s) => [s.folder, place(s, ps)]).filter(Boolean);
   }
 
   // Settle button: asks first while an agent works or waits on you there.
@@ -386,13 +395,14 @@ export class SpaceList {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      // Ref-only reads avoid scanning the worktree or waking its index watch.
-      // Two reads: a folder name may itself contain a newline.
-      const [r, common] = await both(
+      // Ref reads first; separate reads: a folder name may itself contain a newline.
+      // Local places then also run `git status`, which scans the worktree (see below).
+      const [r, common, dir] = await both(
         exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
         exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
+        exec("git", ["rev-parse", "--path-format=absolute", "--git-dir"], { cwd, on }),
       );
-      if (r.code !== 0 || common.code !== 0) {
+      if (r.code !== 0 || common.code !== 0 || dir.code !== 0) {
         // Only git's own "no" is remembered as no repo; anything else is asked again.
         if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
           this.unsure.add(key);
@@ -400,20 +410,26 @@ export class SpaceList {
         } else this.git[key] = null;
         return;
       }
-      // The repo's own .git folder names it; a worktree's top differs from it.
+      // The repo's own .git folder names it. A linked worktree's git dir is
+      // <common>/worktrees/<name>, so it differs from the common dir. A submodule's
+      // top is not where its common dir sits either (<super>/.git/modules/<name>),
+      // yet it is a main checkout: comparing git dir to common dir tells them apart.
       const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
-      // Card corners: diff vs origin/main (committed work) and uncommitted files.
+      const linked = dir.stdout.replace(/\n$/, "") !== repo;
+      // Card corners: diff vs origin/main (committed work) and uncommitted files, for
+      // local places only: a remote core runs at most 16 execs (see AT_ONCE).
       // --no-optional-locks: status must not rewrite the index, which the repo
       // watch would take as a change and check again.
+      const none = { code: 1, stdout: "", stderr: "" };
       const [branch, counts, diff, status] = await both(
         exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
         exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
-        exec("git", ["diff", "--shortstat", "origin/main...HEAD"], { cwd, on }),
-        exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on }),
+        on ? none : exec("git", ["diff", "--shortstat", "origin/main...HEAD"], { cwd, on }),
+        on ? none : exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on }),
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git`,
+      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked,
         on, top, common: repo, repoMain: repoMainOf(repo),
         diff: parseShortstat(diff.code === 0 ? diff.stdout : ""), dirty: status.code === 0 ? countLines(status.stdout) : 0 };
       this.git[key] = info;
@@ -606,7 +622,8 @@ export class SpaceList {
     const label = statusLabel(w.status);
     const tone = t[label.tone] ?? t.dim;
     const program = this.programs?.get(w.id);
-    const diff = g?.diff ?? { ins: 0, del: 0 };
+    // Diff vs origin/main says something only for a worktree's branch.
+    const diff = g?.linked && g.diff ? g.diff : { ins: 0, del: 0 };
     const sync = Boolean(g && (g.ahead > 0 || g.behind > 0));
     const dirty = g?.dirty ?? 0;
     // The second line starts under the first one's text: indent, mark, gap.

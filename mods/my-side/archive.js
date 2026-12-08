@@ -2,7 +2,7 @@
 // shared("lago.archived") so other mods can read it. Folders are only deleted by clean().
 
 import { exec, run, shared, setShared, notify, home } from "herdr";
-import { FRONT_MAIN, cleanSummary, entryOf, addEntry } from "./lago.js";
+import { FRONT_MAIN, cleanSummary, entryOf, addEntry, inUse } from "./lago.js";
 
 const KEY = "lago.archived";
 export const archived = () => {
@@ -50,12 +50,14 @@ export function restore(entry) {
 }
 
 // Deletes archived worktree folders under ~/.herdr/worktrees (branches stay) and drops
-// every other entry from the list. Failed removals stay listed.
-export async function clean() {
+// every other entry from the list. Failed removals stay listed, and so do folders a
+// live space is in or under (`liveFolders()`: asked again before each removal).
+export async function clean(liveFolders = () => []) {
   const { deletable, listOnly } = cleanSummary(archived(), herdrWorktrees());
   const gone = new Set(listOnly.map((e) => e.folder));
-  let removed = 0, failed = 0;
+  let removed = 0, failed = 0, busy = 0;
   for (const e of deletable) {
+    if (inUse(e.folder, liveFolders())) { busy++; continue; }
     let ok = false;
     try {
       const r = await exec("git", ["worktree", "remove", "--force", e.folder], { cwd: e.repoMain || e.folder, timeout: 60000 });
@@ -66,5 +68,5 @@ export async function clean() {
   }
   // Re-read: a space may have been archived meanwhile.
   setShared(KEY, archived().filter((e) => !gone.has(e.folder)));
-  return { removed, failed };
+  return { removed, failed, busy };
 }

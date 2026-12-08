@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines } from "../mods/my-side/lago.js";
+import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines, inUse } from "../mods/my-side/lago.js";
 
 const H = "/Users/me/.herdr/worktrees";
 
@@ -90,4 +90,13 @@ test("addEntry replaces the same folder", () => {
   const a2 = { id: "3", folder: "/x", at: 3 };
   assert.deepEqual(addEntry([a, b], a2), [b, a2]);
   assert.deepEqual(addEntry(null, a), [a]);
+});
+
+test("inUse", () => {
+  assert.equal(inUse("/a/b", ["/x", "/a/b"]), true);
+  assert.equal(inUse("/a/b", ["/a/b/src"]), true);
+  assert.equal(inUse("/a/b", ["/a/bc"]), false);
+  assert.equal(inUse("/a/b", ["/a"]), false);
+  assert.equal(inUse("/a/b", []), false);
+  assert.equal(inUse("", ["/a"]), false);
 });

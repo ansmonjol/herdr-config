@@ -26,6 +26,9 @@ export function statusLabel(status) {
   return LABELS[status] ? { text: LABELS[status], tone: status } : { text: "no agent", tone: "dim" };
 }
 
+// A space still works in `folder`: one of `liveFolders` is it or inside it.
+export const inUse = (folder, liveFolders) => Boolean(folder) && (liveFolders ?? []).some((f) => f === folder || isUnder(f, folder));
+
 // Where `git worktree` runs from: the folder holding .git, or a bare repo itself.
 export const repoMainOf = (common) => (common.endsWith("/.git") ? common.slice(0, -5) : common);
 
