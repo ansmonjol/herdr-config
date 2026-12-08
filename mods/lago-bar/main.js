@@ -2,10 +2,11 @@ import { View } from "gpui-kit";
 import { props } from "herdr";
 import Bar from "./bar.js";
 import OpenDialog from "./open.js";
+import ReviewPopup from "./review.js";
 
 // Parts by props().part; default = the bar. Each part is a plain class with init(props, cx),
 // render(cx) and optional close(cx); this View delegates to it.
-const PARTS = { open: OpenDialog };
+const PARTS = { open: OpenDialog, review: ReviewPopup };
 
 export default class LagoBar extends View {
   init(p, cx) {
