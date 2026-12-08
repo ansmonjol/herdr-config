@@ -33,14 +33,15 @@ export function record(entry) {
 // Settle: record, close the space (its terminals end), then stop a front worktree's
 // container. The space goes at once; t3:down (up to 2 min) runs after, as it does when a
 // worktree space is closed another way, so both paths behave the same.
-export async function archive(space, info) {
+export async function archive(space, info, otherFolders = []) {
   const folder = info?.top || space.folder;
   record(entryOf(space.id, {
     name: space.name, folder, branch: info?.branch ?? null, repoMain: info?.repoMain ?? null,
     linked: Boolean(info?.linked), dirty: info?.dirty ?? 0, color: shared("space.colors")?.[space.id],
   }, Date.now()));
   run("space.close", { id: space.id, confirmed: true });
-  if (isFrontWorktree(info)) await stopContainer(folder);
+  // Another live local space on the same folder still needs its container.
+  if (isFrontWorktree(info) && !inUse(folder, otherFolders)) await stopContainer(folder);
 }
 
 // A plain shell there again; the entry leaves the list.
@@ -50,23 +51,39 @@ export function restore(entry) {
 }
 
 // Deletes archived worktree folders under ~/.herdr/worktrees (branches stay) and drops
-// every other entry from the list. Failed removals stay listed, and so do folders a
-// live space is in or under (`liveFolders()`: asked again before each removal).
+// every other entry from the list. Never forces: git refuses a tree with modified or
+// untracked files (those stay listed, counted as `kept`), and a detached HEAD is kept
+// too (its commits would become unreachable). Folders a live space is in or under stay
+// listed (`liveFolders()`: asked again before each removal).
 export async function clean(liveFolders = () => []) {
   const { deletable, listOnly } = cleanSummary(archived(), herdrWorktrees());
   const gone = new Set(listOnly.map((e) => e.folder));
-  let removed = 0, failed = 0, busy = 0;
+  let removed = 0, failed = 0, busy = 0, kept = 0;
   for (const e of deletable) {
     if (inUse(e.folder, liveFolders())) { busy++; continue; }
-    let ok = false;
+    let ok = false, refused = false;
     try {
-      const r = await exec("git", ["worktree", "remove", "--force", e.folder], { cwd: e.repoMain || e.folder, timeout: 60000 });
       // Already gone from disk counts as removed.
-      ok = r.code === 0 || (await exec("test", ["-d", e.folder])).code !== 0;
+      if ((await exec("test", ["-d", e.folder])).code !== 0) ok = true;
+      else if ((await exec("git", ["-C", e.folder, "symbolic-ref", "-q", "HEAD"], { timeout: 30000 })).code !== 0) refused = true;
+      else {
+        const r = await exec("git", ["worktree", "remove", e.folder], { cwd: e.repoMain || e.folder, timeout: 60000 });
+        ok = r.code === 0 || (await exec("test", ["-d", e.folder])).code !== 0;
+        // No --force: git refuses modified or untracked files and says so.
+        if (!ok && /modified|untracked|changes/i.test(`${r.stderr}${r.stdout}`)) refused = true;
+      }
     } catch {}
-    if (ok) { removed++; gone.add(e.folder); } else failed++;
+    if (ok) { removed++; gone.add(e.folder); } else if (refused) kept++; else failed++;
   }
   // Re-read: a space may have been archived meanwhile.
   setShared(KEY, archived().filter((e) => !gone.has(e.folder)));
-  return { removed, failed, busy };
+  // Forget the PR links of folders that are gone.
+  try {
+    const links = shared("lago.prLinks");
+    if (links && typeof links === "object") {
+      const next = Object.fromEntries(Object.entries(links).filter(([k]) => !gone.has(k)));
+      if (Object.keys(next).length !== Object.keys(links).length) setShared("lago.prLinks", next);
+    }
+  } catch {}
+  return { removed, failed, busy, kept };
 }

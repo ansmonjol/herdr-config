@@ -170,8 +170,8 @@ export class SpaceList {
         } else if (c === "clean") {
           cx.spawn(async () => {
             try {
-              const { removed, failed, busy } = await clean(() => this.liveFolders());
-              const kept = [failed ? `${failed} failed` : "", busy ? `${busy} open in a space` : ""].filter(Boolean).join(", ");
+              const { removed, failed, busy, kept: dirty } = await clean(() => this.liveFolders());
+              const kept = [dirty ? `${dirty} kept (uncommitted changes)` : "", failed ? `${failed} failed` : "", busy ? `${busy} open in a space` : ""].filter(Boolean).join(", ");
               notify({ title: kept ? "Clean: some folders stayed" : "Clean done", body: `${removed} worktree folder${removed === 1 ? "" : "s"} deleted${kept ? `; ${kept} (still listed)` : ""}. Branches stay.`, level: kept ? "warning" : "success" });
             } catch (e) {
               notify({ title: "Clean failed", body: String(e?.message ?? e), level: "error" });
@@ -236,15 +236,19 @@ export class SpaceList {
     this.settling.add(id);
     if (this.hovered === id) this.hovered = null;
     cx.spawn(async () => {
-      try { await archive(s, g); } catch (e) { notify({ title: "Settle failed", body: String(e?.message ?? e), level: "error" }); }
+      try { await archive(s, g, this.liveFolders(spaces().filter((x) => x.id !== id))); } catch (e) { notify({ title: "Settle failed", body: String(e?.message ?? e), level: "error" }); }
     });
   }
 
   askClean() {
-    const { deletable, dirtyCount } = cleanSummary(archived(), herdrWorktrees());
+    const { deletable, listOnly } = cleanSummary(archived(), herdrWorktrees());
+    const n = deletable.length;
+    const detail = n
+      ? `Try to delete ${n} worktree folder${n === 1 ? "" : "s"} from disk? Branches stay. Worktrees with uncommitted changes or a detached HEAD are kept. List-only entries are just removed from the list.`
+      : `No worktree folders to delete.${listOnly.length ? " List-only entries are just removed from the list." : ""}`;
     openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 168, props: {
       title: "Clean archived worktrees?",
-      detail: `Delete ${deletable.length} worktree folders from disk? Branches stay. ${dirtyCount} have uncommitted changes.`,
+      detail,
       command: { name: "my-side.clean" },
     } });
   }

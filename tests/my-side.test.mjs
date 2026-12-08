@@ -56,8 +56,7 @@ test("cleanSummary", () => {
   const s = cleanSummary(archived, H);
   assert.deepEqual(s.deletable.map((e) => e.id), ["a", "b"]);
   assert.deepEqual(s.listOnly.map((e) => e.id), ["c", "d", "e"]);
-  assert.equal(s.dirtyCount, 1);
-  assert.deepEqual(cleanSummary(null, H), { deletable: [], listOnly: [], dirtyCount: 0 });
+  assert.deepEqual(cleanSummary(null, H), { deletable: [], listOnly: [] });
 });
 
 test("ago", () => {

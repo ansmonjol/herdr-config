@@ -1,9 +1,9 @@
 // The "open" part: a dialog to open a checkout of the current repo, or a PR by URL.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { props, closeOverlay, theme, exec, home } from "herdr";
+import { props, closeOverlay, theme, exec, home, setShared } from "herdr";
 import { prRef, parseWorktrees } from "./lib.js";
-import { repoOf, openSpace, openPr } from "./flows.js";
+import { repoOf } from "./flows.js";
 
 const tilde = (path) => {
   const h = home().replace(/\/+$/, "");
@@ -17,7 +17,6 @@ export default class OpenDialog {
     this.list = undefined; // checkouts, once read
     this.repo = undefined; // undefined: looking, null: not in git
     this.at = 0;
-    this.busy = false;
     this.error = "";
     this.input = InputState.new({ value: "", placeholder: "filter worktrees or paste a PR URL" });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
@@ -54,23 +53,18 @@ export default class OpenDialog {
   }
 
   go(cx) {
-    if (this.busy || !this.repo) return;
+    if (!this.repo) return;
     const ref = prRef(this.text);
-    if (ref) return this.run(cx, () => openPr(ref.url, {}));
+    if (ref) return this.handOff({ op: "open-pr", url: ref.url });
     const c = this.shown()[this.at];
-    if (c) this.run(cx, () => openSpace(c.path, { fresh: false, work: {} }));
+    if (c) this.handOff({ op: "open-path", path: c.path });
+    else if (this.text.trim()) { this.error = "No matching worktree"; cx.notify(); }
   }
 
-  run(cx, job) {
-    if (this.busy) return;
-    this.busy = true;
-    this.error = "";
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try { await job(); this.busy = false; this.dismiss(); return; }
-      catch (e) { this.busy = false; this.error = e?.message ?? String(e); }
-      cx.notify();
-    });
+  // The flow runs in the bar (its tasks outlive this dialog); the dialog just closes.
+  handOff(req) {
+    setShared("lago.request", { ...req, at: Date.now() });
+    this.dismiss();
   }
 
   key(e, cx) {
@@ -98,7 +92,7 @@ export default class OpenDialog {
         .cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => this.run(cx, () => openSpace(c.path, { fresh: false, work: {} })))
+        .on_click(() => this.handOff({ op: "open-path", path: c.path }))
         .child(div().truncate().font_semibold().text_color(t.foreground).child(c.branch ?? "detached"))
         .child(div().truncate().text_size(11.5).text_color(t.dim).child(tilde(c.path)));
     };
@@ -139,7 +133,7 @@ export default class OpenDialog {
           .justify_end()
           .text_size(11)
           .text_color(t.dim)
-          .child(this.busy ? "working…" : "↑↓ choose · ↵ open · esc close"),
+          .child("↑↓ choose · ↵ open · esc close"),
       );
   }
 }

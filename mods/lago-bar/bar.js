@@ -2,7 +2,7 @@
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, setShared, layout, run } from "herdr";
-import { newWorktree, openPr, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
+import { newWorktree, openPr, openSpace, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
 function activeFolder() {
@@ -51,7 +51,12 @@ export default class Bar {
         const c = await nextCommand();
         try {
           const folder = activeFolder();
-          if (c === "new_worktree") await newWorktree(folder);
+          if (c === "new_worktree") {
+            // Off the loop, so the next command is read at once.
+            cx.spawn(async () => {
+              try { await newWorktree(folder); } catch (e) { try { fail("New worktree failed", e); } catch {} }
+            });
+          }
           else if (c === "review") {
             if (this.front.front) openOverlay({ mod: "lago-bar", kind: "dialog", width: 360, height: 56, props: { part: "review" } });
             else notify({ title: "Spin a review works in the front repo", level: "info" });
@@ -177,10 +182,14 @@ export default class Bar {
     this.lastRequest = r.at;
     try { setShared("lago.request", null); } catch {}
     if (Date.now() - r.at > 60000) return;
-    if (r.op !== "review" || !r.url) return;
+    let job = null, title = "";
+    if (r.op === "review" && r.url) { title = "Review failed"; job = () => openPr(r.url, { argv: ["claude"], task: `/review ${r.url}` }); }
+    else if (r.op === "open-pr" && r.url) { title = "Open PR failed"; job = () => openPr(r.url, {}); }
+    else if (r.op === "open-path" && r.path) { title = "Open worktree failed"; job = () => openSpace(r.path, { fresh: false, work: {} }); }
+    if (!job) return;
     cx.spawn(async () => {
-      try { await openPr(r.url, { argv: ["claude"], task: `/review ${r.url}` }); }
-      catch (e) { try { fail("Review failed", e); } catch {} }
+      try { await job(); }
+      catch (e) { try { fail(title, e); } catch {} }
     });
   }
 

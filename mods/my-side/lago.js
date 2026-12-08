@@ -37,7 +37,7 @@ export const repoMainOf = (common) => (common.endsWith("/.git") ? common.slice(0
 export function cleanSummary(archived, herdrWorktreesDir) {
   const deletable = [], listOnly = [];
   for (const e of archived ?? []) (e.linked && isUnder(e.folder, herdrWorktreesDir) ? deletable : listOnly).push(e);
-  return { deletable, listOnly, dirtyCount: deletable.filter((e) => e.dirty > 0).length };
+  return { deletable, listOnly };
 }
 
 // "now", "5m", "2h", "3d".

@@ -24,21 +24,25 @@ telemetry/, layouts/.state/.
 - `mods/my-side/`: clone of `sheet-side` (place none, used by the layout). Spaces list as
   two-line cards (branch and diff vs origin/main, agent status, ahead/behind, dirty files),
   worktrees grouped under their checkout. Hover to settle (archive), click an archived
-  space to restore, Clean deletes archived worktree folders. Files: spaces.js, archive.js,
+  space to restore. A worktree space closed another way is auto-archived. Clean removes
+  archived worktree folders without `--force`: worktrees with uncommitted or untracked
+  changes, or on a detached HEAD, are kept (and stay listed); it never force-deletes.
+  Settle skips t3:down when another live space uses the folder. Files: spaces.js, archive.js,
   agents.js, menus.js, sidebar.js, lago.js (pure helpers).
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
   name, new git worktree plus space), open_worktree (dialog: checkout or PR URL), review
-  (paste a PR URL, opens a space and asks claude to review). Also a PR links menu, VS Code
+  (cmd-r, same as the "Spin a review" button: paste a PR URL, opens a space and asks claude
+  to review). Also three t3 buttons (t3:up, t3:open, t3:down), a PR links menu, VS Code
   button and a pending pill. Files: bar.js (default part), open.js, review.js, prs.js,
   flows.js (needs live Herdr, git, gh), lib.js (pure helpers).
 - `docs/2026-12-08-lago-herdr-design.md` (design) and `docs/plans/2026-12-08-lago-herdr.md` (plan).
-- `tests/*.test.mjs`: run `node --test tests/` from this folder (pure helpers only).
+- `tests/*.test.mjs`: run `node --test` from this folder (pure helpers only).
 
 ## Shared state keys (shared() / setShared())
 
 - `lago.pending`: running worktree flow `{ at, ... }`; the bar shows a pill, cleared when done.
-- `lago.request`: `{ op: "review", url, at }` handed from the review popup to the bar.
-- `lago.prLinks`: `{ [worktreePath]: [prUrl, ...] }`, feeds the PR links menu.
+- `lago.request`: `{ op: "review" | "open-pr", url, at }` or `{ op: "open-path", path, at }`, handed from the popups to the bar.
+- `lago.prLinks`: `{ [worktreePath]: [prUrl, ...] }`, feeds the PR links menu; Clean prunes removed folders.
 - `lago.archived`: archived spaces list, written by my-side, readable by other mods.
 - `my-side.settle`: `{ id, at }` space waiting for the confirm dialog to run `my-side.settle`.
 
@@ -46,9 +50,11 @@ telemetry/, layouts/.state/.
 
 - Mods cannot import across mod folders. lib.js (lago-bar) and lago.js (my-side) duplicate
   some constants (e.g. FRONT_MAIN); keep them in sync by hand.
-- Long flows must run in the Bar copy of lago-bar. Overlays (open, review, prs) cancel
-  their tasks when they close, so overlays only set shared state (`lago.request`) and the
-  bar does the work.
+- Long flows must run in the Bar copy of lago-bar. Overlays cancel their tasks when
+  they close, so the open and review dialogs only validate, then hand the work to the bar
+  via `lago.request` (ops: review, open-pr, open-path) and close. The prs menu opens a URL
+  directly, which is instant. new_worktree runs in a spawned task so the command loop
+  keeps reading.
 - Saving a mod hot-reloads it and kills in-flight flows. Do not edit lago-bar while a
   worktree or review flow is running.
 - `exec` rejects on timeout: wrap in try/catch and treat it as a failure.
