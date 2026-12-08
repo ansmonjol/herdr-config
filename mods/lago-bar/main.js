@@ -3,10 +3,11 @@ import { props } from "herdr";
 import Bar from "./bar.js";
 import OpenDialog from "./open.js";
 import ReviewPopup from "./review.js";
+import PrMenu from "./prs.js";
 
 // Parts by props().part; default = the bar. Each part is a plain class with init(props, cx),
 // render(cx) and optional close(cx); this View delegates to it.
-const PARTS = { open: OpenDialog, review: ReviewPopup };
+const PARTS = { open: OpenDialog, review: ReviewPopup, prs: PrMenu };
 
 export default class LagoBar extends View {
   init(p, cx) {

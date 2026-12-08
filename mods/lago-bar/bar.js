@@ -2,7 +2,7 @@
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme } from "herdr";
-import { newWorktree, isFront } from "./flows.js";
+import { newWorktree, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
 function activeFolder() {
@@ -28,6 +28,7 @@ export default class Bar {
   init(_props, cx) {
     this.front = { key: null, front: false };
     this.running = new Set();
+    this.pr = { key: null, at: 0, prs: [], loading: false };
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -62,26 +63,60 @@ export default class Bar {
     });
   }
 
+  // Pull requests for the active folder and branch, cached per `folder|branch` for 60 s (checked on render).
+  refreshPrs(folder, branch, cx) {
+    const key = folder ? `${folder}|${branch ?? ""}` : null;
+    const changed = key !== this.pr.key;
+    if (!changed && (this.pr.loading || Date.now() - this.pr.at < 60000)) return;
+    this.pr = { key, at: Date.now(), prs: changed ? [] : this.pr.prs, loading: Boolean(key) };
+    if (!key) return;
+    cx.spawn(async (cx) => {
+      let prs = null;
+      try { prs = await prsFor(folder, branch); } catch {}
+      if (this.pr.key !== key) return;
+      this.pr = { key, at: Date.now(), prs: prs ?? this.pr.prs, loading: false };
+      cx.notify();
+    });
+  }
+
+  clickPr(prs, cx) {
+    if (prs.length === 1) { openUrl(prs[0].url).catch((e) => fail("Open failed", e)); return; }
+    if (prs.length > 1) {
+      openOverlay({ mod: "lago-bar", kind: "popup", width: 340, height: Math.min(40 + 32 * prs.length, 320), at: "pointer", props: { part: "prs", prs } });
+    }
+  }
+
+  plainButton(t, id, icon, tip, dim, onClick) {
+    return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
+      .text_color(dim ? t.dim : t.muted)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .tooltip(tip)
+      .when(!dim, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick))
+      .child(svg(`mods/lago-bar/${icon}.svg`).size(15));
+  }
+
   runScript(item, cx) {
     const folder = activeFolder();
-    if (!folder || this.running.has(item.script)) return;
-    this.running.add(item.script);
+    const id = `${folder}|${item.script}`;
+    if (!folder || this.running.has(id)) return;
+    this.running.add(id);
+    const name = folder.replace(/\/+$/, "").split("/").pop();
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const r = await exec("pnpm", ["run", item.script], { cwd: folder, timeout: item.timeout });
-        if (r.code === 0) notify({ title: item.script, body: lastLine(r.stdout) || "Done", level: "success" });
-        else notify({ title: `${item.script} failed`, body: tail(r.stderr) || tail(r.stdout) || `exit ${r.code}`, level: "error" });
+        if (r.code === 0) notify({ title: `${item.script} (${name})`, body: lastLine(r.stdout) || "Done", level: "success" });
+        else notify({ title: `${item.script} failed (${name})`, body: tail(r.stderr) || tail(r.stdout) || `exit ${r.code}`, level: "error" });
       } catch (e) {
-        try { fail(`${item.script} failed`, e); } catch {}
+        try { fail(`${item.script} failed (${name})`, e); } catch {}
       }
-      this.running.delete(item.script);
+      this.running.delete(id);
       cx.notify();
     });
   }
 
   iconButton(t, item, cx) {
-    const busy = this.running.has(item.script);
+    const busy = this.running.has(`${activeFolder()}|${item.script}`);
     return h_flex().id(`lago-${item.icon}`).size(26).flex_none().items_center().justify_center().rounded(7)
       .text_color(t.dim)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -96,15 +131,25 @@ export default class Bar {
     this.refreshFront(cx);
     const t = theme();
     const bar = h_flex().size_full().pt(11).pr(8).gap(3).items_center().justify_end();
-    if (!this.front.front) return bar;
+    const folder = activeFolder();
+    const branch = spaces().find((x) => x.active)?.branch ?? null;
+    this.refreshPrs(folder, branch, cx);
+    const prs = this.pr.prs;
+    const prTip = prs.length === 1 ? "Open pull request" : prs.length > 1 ? `${prs.length} pull requests` : `No pull request for ${branch ?? "this folder"}`;
+    const tail = [
+      this.plainButton(t, "lago-vscode", "vscode", "Open in VS Code", !folder, () => openVsCode(folder).catch((e) => fail("VS Code failed", e))),
+      this.plainButton(t, "lago-pr", "pr", prTip, prs.length === 0, (_e, cx) => this.clickPr(prs, cx)),
+    ];
+    if (!this.front.front) return bar.children(tail);
     return bar
       .child(
         h_flex().id("lago-review-btn").h(26).px(8).flex_none().items_center().rounded(7).text_size(12.5)
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => openOverlay({ mod: "lago-bar", kind: "popup", width: 360, height: 56, props: { part: "review" } }))
+          .on_click(() => openOverlay({ mod: "lago-bar", kind: "popup", width: 360, height: 56, at: "pointer", props: { part: "review" } }))
           .child(div().child("Spin a review")),
       )
-      .children(T3.map((item) => this.iconButton(t, item, cx)));
+      .children(T3.map((item) => this.iconButton(t, item, cx)))
+      .children(tail);
   }
 }

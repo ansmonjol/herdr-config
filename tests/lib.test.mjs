@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRONT_MAIN, autoName, slug, worktreePath, prRef, parseWorktrees, findCheckout } from "../mods/lago-bar/lib.js";
+import { FRONT_MAIN, autoName, slug, worktreePath, prRef, parseWorktrees, findCheckout, LINKED_REPOS, mergePrs, prLabel } from "../mods/lago-bar/lib.js";
 
 test("FRONT_MAIN", () => {
   assert.equal(FRONT_MAIN, "/Users/alexandremonjol/Developer/work/lago/front");
@@ -66,4 +66,22 @@ test("findCheckout", () => {
   const l = parseWorktrees(PORCELAIN);
   assert.equal(findCheckout(l, "feat/x").path, "/r/wt/x");
   assert.equal(findCheckout(l, "nope"), undefined);
+});
+
+test("mergePrs dedupes, sorts OPEN first, keeps link-only", () => {
+  const a = { url: "https://github.com/getlago/lago-front/pull/10", number: 10, title: "A", state: "MERGED", isDraft: false, repo: "getlago/lago-front" };
+  const b = { url: "https://github.com/getlago/lago-front/pull/9", number: 9, title: "B", state: "OPEN", isDraft: false, repo: "getlago/lago-front" };
+  const out = mergePrs([[a, b], []], [a.url, "https://github.com/getlago/lago-api/pull/12"]);
+  assert.deepEqual(out.map((p) => p.number), [9, 12, 10]);
+  assert.equal(out.length, 3);
+  assert.equal(out[0].url, b.url);
+  const link = out.find((p) => p.number === 12);
+  assert.deepEqual(link, { url: "https://github.com/getlago/lago-api/pull/12", number: 12, repo: "getlago/lago-api", title: "", state: "UNKNOWN" });
+  assert.equal(out.filter((p) => p.url === a.url).length, 1);
+});
+
+test("prLabel formats", () => {
+  assert.equal(prLabel({ repo: "getlago/lago-front", number: 4571, title: "Title", state: "OPEN" }), "front #4571 Title (open)");
+  assert.equal(prLabel({ repo: "getlago/lago-api", number: 12, title: "Title", state: "MERGED" }), "api #12 Title (merged)");
+  assert.deepEqual(LINKED_REPOS, ["getlago/lago-front", "getlago/lago-api"]);
 });

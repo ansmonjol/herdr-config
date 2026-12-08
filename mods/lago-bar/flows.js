@@ -1,6 +1,6 @@
 // Worktree and review flows for lago-bar. Needs a live Herdr (herdr-app do, hc, git, gh).
 import { exec, hc, run, home, spaces, panes, shared, setShared } from "herdr";
-import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN } from "./lib.js";
+import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN, LINKED_REPOS, mergePrs } from "./lib.js";
 
 export const LOCAL_REPOS = {
   "getlago/lago-front": FRONT_MAIN,
@@ -126,4 +126,32 @@ export async function openPr(url, work = {}) {
   await openSpace(path, { fresh: !found, work });
   const prev = shared("lago.prLinks") ?? {};
   setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
+}
+
+// PRs for the folder's branch (per linked repo) plus recorded links. One repo failing is ignored.
+export async function prsFor(folder, branch) {
+  const lists = branch && branch !== "main" && branch !== "master"
+    ? await Promise.all(LINKED_REPOS.map(async (repo) => {
+      try {
+        const r = await exec("gh", ["pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "5", "--json", "number,title,url,state,isDraft"], { cwd: folder, timeout: 30000 });
+        if (r.code !== 0) return [];
+        return JSON.parse(r.stdout).map((p) => ({ ...p, repo }));
+      } catch { return []; }
+    }))
+    : [];
+  const links = Object.entries(shared("lago.prLinks") ?? {})
+    .filter(([key]) => key === folder || folder.startsWith(`${key}/`))
+    .flatMap(([, urls]) => urls);
+  return mergePrs(lists, links);
+}
+
+export const openUrl = (url) => exec("open", [url]);
+
+export async function openVsCode(folder) {
+  try {
+    const r = await exec("code", [folder]);
+    if (r.code === 0) return;
+  } catch {}
+  const r = await exec("open", ["-a", "Visual Studio Code", folder]);
+  if (r.code !== 0) throw new Error(r.stderr?.trim() || "could not open VS Code");
 }

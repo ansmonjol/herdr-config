@@ -58,3 +58,22 @@ export const parseWorktrees = (porcelain) => {
 };
 
 export const findCheckout = (list, branch) => list.find((w) => w.branch === branch);
+
+export const LINKED_REPOS = ["getlago/lago-front", "getlago/lago-api"];
+
+// Branch-matched PR lists plus recorded link URLs -> one deduped list: OPEN first, then number desc.
+export const mergePrs = (lists, links) => {
+  const byUrl = new Map();
+  for (const pr of lists.flat()) if (pr?.url && !byUrl.has(pr.url)) byUrl.set(pr.url, pr);
+  for (const link of links ?? []) {
+    const ref = prRef(link);
+    if (!ref || byUrl.has(ref.url)) continue;
+    byUrl.set(ref.url, { url: ref.url, number: ref.number, repo: `${ref.owner}/${ref.repo}`, title: "", state: "UNKNOWN" });
+  }
+  return [...byUrl.values()].sort((a, b) => (b.state === "OPEN") - (a.state === "OPEN") || b.number - a.number);
+};
+
+export const prLabel = (pr) => {
+  const short = String(pr.repo).split("/").pop().replace(/^lago-/, "");
+  return `${short} #${pr.number}${pr.title ? ` ${pr.title}` : ""} (${String(pr.state).toLowerCase()})`;
+};
