@@ -2,7 +2,7 @@
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, setShared, layout, run } from "herdr";
-import { newWorktree, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
+import { newWorktree, openPr, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
 function activeFolder() {
@@ -42,6 +42,7 @@ export default class Bar {
     this.front = { key: null, front: false };
     this.running = new Set();
     this.pr = { key: null, at: 0, prs: [], loading: false };
+    this.lastRequest = 0;
     if (checking()) return;
     // No flow survives a reload, so a pending value at init is stale.
     try { if (shared("lago.pending")) setShared("lago.pending", null); } catch {}
@@ -51,7 +52,10 @@ export default class Bar {
         try {
           const folder = activeFolder();
           if (c === "new_worktree") await newWorktree(folder);
-          else if (c === "open_worktree") {
+          else if (c === "review") {
+            if (this.front.front) openOverlay({ mod: "lago-bar", kind: "dialog", width: 360, height: 56, props: { part: "review" } });
+            else notify({ title: "Spin a review works in the front repo", level: "info" });
+          } else if (c === "open_worktree") {
             openOverlay({ mod: "lago-bar", kind: "dialog", width: 520, height: 420, props: { part: "open", folder } });
           }
         } catch (e) {
@@ -164,7 +168,24 @@ export default class Bar {
     try { run("layout.resize", { id: "lago-bar", px }); } catch { this.wantPx = null; }
   }
 
+  // Requests handed off by popups (they cannot run long flows: their tasks die with the overlay).
+  consumeRequest(cx) {
+    if (checking()) return;
+    let r = null;
+    try { r = shared("lago.request"); } catch {}
+    if (!r || !(r.at > this.lastRequest)) return;
+    this.lastRequest = r.at;
+    try { setShared("lago.request", null); } catch {}
+    if (Date.now() - r.at > 60000) return;
+    if (r.op !== "review" || !r.url) return;
+    cx.spawn(async () => {
+      try { await openPr(r.url, { argv: ["claude"], task: `/review ${r.url}` }); }
+      catch (e) { try { fail("Review failed", e); } catch {} }
+    });
+  }
+
   render(cx) {
+    this.consumeRequest(cx);
     this.refreshFront(cx);
     const t = theme();
     let bar = h_flex().size_full().pt(11).pr(8).gap(3).items_center().justify_end();

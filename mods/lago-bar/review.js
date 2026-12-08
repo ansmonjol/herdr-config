@@ -1,9 +1,8 @@
 // The "review" part: a small popup to paste a PR URL; opens a space on the PR and asks claude to review it.
 import { div } from "gpui-kit";
 import { v_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, theme, notify } from "herdr";
+import { props, closeOverlay, theme, setShared } from "herdr";
 import { prRef } from "./lib.js";
-import { openPr } from "./flows.js";
 
 export default class ReviewPopup {
   init(_props, cx) {
@@ -31,15 +30,12 @@ export default class ReviewPopup {
 
   dismiss() { closeOverlay(props().overlay); }
 
-  start(url, cx) {
+  // Hand off to the bar (it lives as long as the layout; this copy is cancelled when the popup closes).
+  start(url, _cx) {
     if (this.started) return;
     this.started = true;
+    setShared("lago.request", { op: "review", url, at: Date.now() });
     this.dismiss();
-    // The popup is gone: errors go to a notification.
-    cx.spawn(async () => {
-      try { await openPr(url, { argv: ["claude"], task: `/review ${url}` }); }
-      catch (e) { try { notify({ title: "Review failed", body: e?.message ?? String(e), level: "error" }); } catch {} }
-    });
   }
 
   key(e, cx) {

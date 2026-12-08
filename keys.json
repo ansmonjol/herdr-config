@@ -18,6 +18,7 @@
     "cmd-n": "lago-bar.new_worktree",
     "cmd-shift-n": "space.new",
     "cmd-o": "lago-bar.open_worktree",
+    "cmd-r": "lago-bar.review",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
