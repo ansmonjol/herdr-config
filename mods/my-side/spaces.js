@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, nextCommand, notify } from "herdr";
-import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf, inUse } from "./lago.js";
+import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf, inUse, spaceGit, gitMark, readMarks } from "./lago.js";
 import { archive, archived, clean, herdrWorktrees, isFrontWorktree, record, restore, stopContainer } from "./archive.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -29,7 +29,8 @@ function spaceLocations(sp, ps) {
   const locations = sp.map(s => {
     const machine = s.machine ?? null;
     const cwd = cwdBySpace.get(s.id) ?? s.folder;
-    return { machine, cwd, key: JSON.stringify([machine, cwd]) };
+    // live: a terminal told its folder (else it's where the space was made).
+    return { machine, cwd, key: JSON.stringify([machine, cwd]), live: cwdBySpace.has(s.id) };
   });
   return { spaceByTab, locations };
 }
@@ -50,6 +51,8 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// Where each space's git mark (see `last`) is kept across reloads.
+const MARKS = "lago.space.git";
 
 // All runs, finished: a place isn't done while one of its runs still holds a slot.
 async function both(...runs) {
@@ -113,6 +116,12 @@ export class SpaceList {
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its location key at the last look
+    // Space -> the git its card last nested by, kept while its place's git is not known
+    // yet (a cd, a reload), so a worktree stays under its repo. Seeded from the last run.
+    let stored = null;
+    try { stored = localStorage.getItem(MARKS); } catch {}
+    this.last = readMarks(stored);
+    this.marks = JSON.stringify(this.last);
     this.watching = new Map(); // local repos' pending folder watches
     // Spaces made while this runs wait (at most a moment) for their git, so a
     // worktree appears under its repo instead of jumping there.
@@ -397,7 +406,6 @@ export class SpaceList {
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
     this.checked[key] = Date.now();
-    this.unsure.delete(key);
     try {
       // Ref reads first; separate reads: a folder name may itself contain a newline.
       // Local places then also run `git status`, which scans the worktree (see below).
@@ -411,7 +419,10 @@ export class SpaceList {
         if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
           this.unsure.add(key);
           this.git[key] ??= null;
-        } else this.git[key] = null;
+        } else {
+          this.git[key] = null;
+          this.unsure.delete(key);
+        }
         return;
       }
       // The repo's own .git folder names it. A linked worktree's git dir is
@@ -420,23 +431,34 @@ export class SpaceList {
       // yet it is a main checkout: comparing git dir to common dir tells them apart.
       const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
       const linked = dir.stdout.replace(/\n$/, "") !== repo;
+      // Refs first, shown at once: what nests the card must not wait for `git status`.
+      const [branch, counts] = await both(
+        exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
+        exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
+      );
+      const name = repoName(repo);
+      const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
+      // Corners from an earlier look at this place stay until the new ones are in.
+      const was = this.git[key];
+      this.git[key] = { diff: was?.diff ?? { files: 0, ins: 0, del: 0 }, dirty: was?.dirty ?? 0,
+        name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked,
+        on, top, common: repo, repoMain: repoMainOf(repo) };
+      this.unsure.delete(key);
+      cx.notify();
       // Card corners: diff vs origin/main (committed work) and uncommitted files, for
       // local places only: a remote core runs at most 16 execs (see AT_ONCE).
       // --no-optional-locks: status must not rewrite the index, which the repo
       // watch would take as a change and check again.
-      const none = { code: 1, stdout: "", stderr: "" };
-      const [branch, counts, diff, status] = await both(
-        exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
-        exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
-        on ? none : exec("git", ["diff", "--shortstat", "origin/main...HEAD"], { cwd, on }),
-        on ? none : exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on }),
-      );
-      const name = repoName(repo);
-      const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked,
-        on, top, common: repo, repoMain: repoMainOf(repo),
-        diff: parseShortstat(diff.code === 0 ? diff.stdout : ""), dirty: status.code === 0 ? countLines(status.stdout) : 0 };
-      this.git[key] = info;
+      if (!on) {
+        const [diff, status] = await both(
+          exec("git", ["diff", "--shortstat", "origin/main...HEAD"], { cwd, on }),
+          exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on }),
+        );
+        // Gone meanwhile (no space there now): leave it gone.
+        if (this.git[key]) this.git[key] = { ...this.git[key],
+          diff: parseShortstat(diff.code === 0 ? diff.stdout : ""), dirty: status.code === 0 ? countLines(status.stdout) : 0 };
+        cx.notify();
+      }
       if (!on) this.watch(repo, cx);
     } catch {
       // Couldn't ask (the machine is away): keep what it showed, look again later.
@@ -481,11 +503,17 @@ export class SpaceList {
     const { locations } = spaceLocations(sp, panes());
     const now = Date.now();
     const list = sp.map((w, i) => {
-      const key = locations[i].key;
+      const { key, live } = locations[i];
       if (!this.shown.has(w.id) && (key in this.git || now - (this.born[w.id] ??= now) > 1500))
         this.shown.add(w.id);
-      return { w, i, g: this.git[key] ?? null };
+      // Only a finished look saying "not a repo", where a terminal is, drops what it last showed.
+      const done = this.git[key] === null && !this.unsure.has(key) && live;
+      const g = spaceGit(this.git[key], done, this.last[w.id]);
+      if (this.git[key]) this.last[w.id] = this.git[key];
+      else if (done) delete this.last[w.id];
+      return { w, i, g };
     });
+    this.keepMarks(sp, ms);
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const worktrees = new Map();
@@ -523,6 +551,29 @@ export class SpaceList {
       this.ordering.machines = [...moved];
     }
     return out.filter(r => this.shown.has(r.w.id));
+  }
+
+  // Saves each space's git mark when one changed; drops gone spaces' once every machine is in.
+  keepMarks(sp, ms) {
+    if (this.allHere(sp, ms)) {
+      const ids = new Set(sp.map((s) => s.id));
+      for (const id of Object.keys(this.last)) if (!ids.has(id)) delete this.last[id];
+    }
+    const marks = {};
+    for (const [id, g] of Object.entries(this.last)) {
+      const m = gitMark(g);
+      if (m) marks[id] = m;
+    }
+    const text = JSON.stringify(marks);
+    if (text === this.marks) return;
+    this.marks = text;
+    if (this.persist) localStorage.setItem(MARKS, text);
+  }
+
+  // Every machine's layout is in: a space missing now is gone, not still loading.
+  allHere(sp, ms) {
+    return sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")
+      && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name));
   }
 
   // The rows, under a header per machine once one isn't this computer.
@@ -744,8 +795,7 @@ export class SpaceList {
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
     // Absent spaces can be on a machine whose layout has not loaded yet.
-    if (sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")
-      && this.machines.every(m => m.state === "connected" && ms.some(slot => slot.name === m.name))) {
+    if (this.allHere(sp, ms)) {
       const ids = new Set(sp.map(p => p.id));
       for (const id of Object.keys(colors)) {
         if (ids.has(id)) continue;

@@ -66,3 +66,28 @@ export function vanished(prevMap, currentIds, settling, now = Date.now()) {
 
 // The archived list with `entry` last, replacing an older entry of the same folder.
 export const addEntry = (list, entry) => [...(list ?? []).filter((e) => e.folder !== entry.folder), entry];
+
+// The git info a space's card nests by: its place's finished look when there is one,
+// else what the space last showed (its place just changed, is looked at again, or it
+// has no live folder right now). `done`: a finished look there said "not a repo".
+export function spaceGit(current, done, last) {
+  if (current) return current;
+  return done ? null : (last ?? null);
+}
+
+// What a space keeps of its git across reloads: enough to nest its card.
+export const gitMark = (g) => (g && typeof g.repo === "string"
+  ? { repo: g.repo, linked: g.linked === true, name: String(g.name ?? ""), branch: String(g.branch ?? "") } : null);
+
+// Stored marks (space id -> mark), the malformed ones left out.
+export function readMarks(text) {
+  let o;
+  try { o = JSON.parse(text ?? "{}"); } catch { return {}; }
+  const out = {};
+  if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+  for (const [id, g] of Object.entries(o)) {
+    const m = g && typeof g.linked === "boolean" ? gitMark(g) : null;
+    if (m) out[id] = m;
+  }
+  return out;
+}

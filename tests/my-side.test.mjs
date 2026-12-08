@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines, inUse } from "../mods/my-side/lago.js";
+import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines, inUse, spaceGit, gitMark, readMarks } from "../mods/my-side/lago.js";
 
 const H = "/Users/me/.herdr/worktrees";
 
@@ -98,4 +98,27 @@ test("inUse", () => {
   assert.equal(inUse("/a/b", ["/a"]), false);
   assert.equal(inUse("/a/b", []), false);
   assert.equal(inUse("", ["/a"]), false);
+});
+
+test("spaceGit: a finished look wins, else the last one, unless it said not a repo", () => {
+  const cur = { repo: "r", linked: false }, last = { repo: "r", linked: true };
+  assert.equal(spaceGit(cur, false, last), cur);
+  assert.equal(spaceGit(undefined, false, last), last); // place not looked at yet
+  assert.equal(spaceGit(null, false, last), last); // looked at, unsure (or no live folder)
+  assert.equal(spaceGit(null, true, last), null); // git said: not a repo
+  assert.equal(spaceGit(undefined, false, undefined), null);
+});
+
+test("gitMark keeps only what nests a card", () => {
+  assert.deepEqual(gitMark({ repo: "r", linked: true, name: "front", branch: "b", diff: {}, dirty: 3 }), { repo: "r", linked: true, name: "front", branch: "b" });
+  assert.equal(gitMark(null), null);
+  assert.equal(gitMark({ linked: true }), null);
+});
+
+test("readMarks drops malformed entries", () => {
+  assert.deepEqual(readMarks(JSON.stringify({ a: { repo: "r", linked: true, name: "n", branch: "b" }, b: { repo: "r" }, c: null, d: 3 })),
+    { a: { repo: "r", linked: true, name: "n", branch: "b" } });
+  assert.deepEqual(readMarks("not json"), {});
+  assert.deepEqual(readMarks("[1]"), {});
+  assert.deepEqual(readMarks(null), {});
 });
