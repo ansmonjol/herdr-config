@@ -143,12 +143,47 @@ export class SpaceList {
     this.settling = new Set(); // spaces a settle is closing: archived already
     this.localReady = false; // this computer's layout was readable at the last look
     try { this.archOpen = JSON.parse(localStorage.getItem("lago.archived.open") ?? "false") === true; } catch { this.archOpen = false; }
+    this.docker = new Map(); // local bind-mount source -> names of running containers using it
     if (checking()) return;
     this.listen(cx);
     this.refreshMachines(cx);
+    // Running containers by their bind mounts: one `docker ps` for every card.
+    this.refreshDocker(cx);
+    cx.timer.every(5000, cx => { if (window()?.visible) this.refreshDocker(cx); });
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });
+  }
+
+  // Docker stopped or missing: no containers. Redraws only when the set changes.
+  refreshDocker(cx) {
+    if (this.dockerBusy) return;
+    this.dockerBusy = true;
+    cx.spawn(async (cx) => {
+      const next = new Map();
+      try {
+        const r = await exec("docker", ["ps", "--no-trunc", "--format", "{{.Names}}\t{{.Mounts}}"], { timeout: 5000 });
+        if (r.code === 0) for (const line of r.stdout.split("\n")) {
+          const [name, mounts] = line.split("\t");
+          if (!name || !mounts) continue;
+          for (const m of mounts.split(",")) if (m.startsWith("/")) next.set(m, [...(next.get(m) ?? []), name]);
+        }
+      } catch {}
+      this.dockerBusy = false;
+      const key = JSON.stringify([...next].sort());
+      if (key === this.dockerKey) return;
+      this.dockerKey = key;
+      this.docker = next;
+      cx.notify();
+    });
+  }
+
+  // Running containers that mount this checkout (or a folder inside it).
+  containersAt(top) {
+    if (!top) return [];
+    const out = new Set();
+    for (const [m, names] of this.docker) if (m === top || m.startsWith(top + "/")) for (const n of names) out.add(n);
+    return [...out];
   }
 
   save(key, value) {
@@ -746,6 +781,7 @@ export class SpaceList {
     // The second line starts under the first one's text: indent, mark, gap.
     const lead = tree ? 22 + 13 + 9 : (letters ? 18 : 15) + 9;
     const hovered = this.hovered === w.id && this.pressed === null;
+    const containers = w.machine ? [] : this.containersAt(g?.top);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -819,7 +855,10 @@ export class SpaceList {
           .child(div().flex_1().min_w(0).truncate().child(program ? `· ${program}` : ""))
           .when(sync, el => el.child(div().flex_none().child(`↑${g.ahead} ↓${g.behind}`)))
           .when(sync && dirty > 0, el => el.child(div().flex_none().child("·")))
-          .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`))),
+          .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`)))
+          .when(containers.length > 0, el => el.child(h_flex().id(`space-docker-${w.id}`).flex_none().items_center()
+            .tooltip(`Docker running: ${containers.join(", ")}`)
+            .child(svg("mods/my-side/globe.svg").size(12).flex_none().text_color(t.ansi4)))),
       )
       .when(hovered, el => el.child(h_flex().id(`space-settle-${w.id}`).absolute().right(6).bottom(4).size(20)
         .items_center().justify_center().rounded(6).border_1().border_color(t.border).bg(on ? t.selected : t.raised)
