@@ -160,3 +160,16 @@
 - [ ] Step 2: check no secret-looking strings: `git grep -nIE '(gho_|ghp_|sk-|token|password)'` returns nothing meaningful.
 - [ ] Step 3: ask owner for go-ahead, then `gh repo create ansmonjol/herdr-config --public --source . --push`.
 - [ ] Step 4: verify `gh repo view ansmonjol/herdr-config --json url,visibility`.
+
+### Task 5c: Instant feedback while a worktree is being created (owner request)
+
+**Files:**
+- Modify: `mods/lago-bar/flows.js`, `mods/lago-bar/bar.js`
+
+**Interfaces:**
+- flows.js: `createWorktree` fetch becomes `git fetch --no-tags origin <ref>` with `timeout: 10000` (failure or timeout tolerated, use last-known `origin/<ref>`; for track mode, if fetch fails and `origin/<branch>` doesn't exist, throw). Long flows report progress through shared state: `setShared("lago.pending", {label, at})` at start, `setShared("lago.pending", null)` in `finally`. Applies to `newWorktree` (label `Creating <branch>`), `openPr` when it must create a checkout (label `Checking out <branch>`; set before `gh pr view` as `Opening PR #<n>`, then update).
+- bar.js: when `shared("lago.pending")` is set, render a pill at the left of the bar items (all spaces): spinner `svg("mods/workspace-chrome/spinner.svg").spin(900)` + label truncated, `theme().accent` tinted text, tooltip with full label. Also `notify({title: label + "...", level: "info", timeout: 4000})` at start from the command handler, so feedback is immediate even when the sidebar/bar is far from the eye.
+
+- [ ] Step 1: implement; the pill must appear in the same frame the key is handled (set shared state synchronously before any await).
+- [ ] Step 2: `herdr-app check mods/lago-bar`, `node --test`, `herdr-app status` errors []; screenshot with `lago.pending` set manually is not possible from shell, so verify by reading code + owner test.
+- [ ] Step 3: commit `feat(lago-bar): instant feedback while creating worktrees`.
