@@ -1,5 +1,5 @@
 // The "open" part: a dialog to open a checkout of the current repo, or a PR by URL.
-import { View, div } from "gpui-kit";
+import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { props, closeOverlay, theme, exec, home } from "herdr";
 import { prRef, parseWorktrees } from "./lib.js";
@@ -10,7 +10,8 @@ const tilde = (path) => {
   return path === h || path.startsWith(`${h}/`) ? `~${path.slice(h.length)}` : path;
 };
 
-export default class OpenDialog extends View {
+// A part: a plain class the main View delegates to (init, render).
+export default class OpenDialog {
   init(_props, cx) {
     this.text = "";
     this.list = undefined; // checkouts, once read
@@ -44,7 +45,7 @@ export default class OpenDialog extends View {
     });
   }
 
-  close() { closeOverlay(props().overlay); }
+  dismiss() { closeOverlay(props().overlay); }
 
   shown() {
     const t = this.text.trim().toLowerCase();
@@ -66,14 +67,14 @@ export default class OpenDialog extends View {
     this.error = "";
     cx.notify();
     cx.spawn(async (cx) => {
-      try { await job(); this.busy = false; this.close(); }
+      try { await job(); this.busy = false; this.dismiss(); return; }
       catch (e) { this.busy = false; this.error = e?.message ?? String(e); }
       cx.notify();
     });
   }
 
   key(e, cx) {
-    if (e.key === "escape") return this.close();
+    if (e.key === "escape") return this.dismiss();
     const n = this.shown().length;
     if (e.key === "enter") this.go(cx);
     else if ((e.key === "down" || e.key === "up") && n) this.at = (this.at + (e.key === "down" ? 1 : n - 1)) % n;

@@ -1,38 +1,23 @@
-import { h_flex } from "gpui-base";
-import { props, checking, nextCommand, spaces, panes, notify, openOverlay } from "herdr";
-import { newWorktree } from "./flows.js";
+import { View } from "gpui-kit";
+import { props } from "herdr";
+import Bar from "./bar.js";
 import OpenDialog from "./open.js";
 
-// Active folder: the first terminal's live folder in the active space, else where it was made.
-function activeFolder() {
-  const s = spaces().find((x) => x.active);
-  if (!s) return null;
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || null;
-}
+// Parts by props().part; default = the bar. Each part is a plain class with init(props, cx),
+// render(cx) and optional close(cx); this View delegates to it.
+const PARTS = { open: OpenDialog };
 
-const fail = (title, e) => notify({ title, body: e?.message ?? String(e), level: "error" });
-
-// Parts by props().part: default = the bar, "open" = the open dialog (open.js).
-export default class LagoBar extends OpenDialog {
+export default class LagoBar extends View {
   init(p, cx) {
-    if (props()?.part === "open") return super.init(p, cx);
-    if (props()?.part || checking()) return;
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        const folder = activeFolder();
-        if (c === "new_worktree") {
-          try { await newWorktree(folder); } catch (e) { fail("New worktree failed", e); }
-        } else if (c === "open_worktree") {
-          openOverlay({ mod: "lago-bar", kind: "dialog", width: 520, height: 420, props: { part: "open", folder } });
-        }
-      }
-    });
+    this.part = new (PARTS[props()?.part] ?? Bar)();
+    return this.part.init?.(p, cx);
   }
 
   render(cx) {
-    if (props()?.part === "open") return super.render(cx);
-    return h_flex().size_full();
+    return this.part.render(cx);
+  }
+
+  close(cx) {
+    return this.part?.close?.(cx);
   }
 }
