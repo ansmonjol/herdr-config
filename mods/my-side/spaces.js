@@ -759,13 +759,13 @@ export class SpaceList {
           .when(sync && dirty > 0, el => el.child(div().flex_none().child("·")))
           .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`))),
       )
-      .when(hovered, el => el.child(h_flex().id(`space-settle-${w.id}`).absolute().right(6).top(11).size(24)
+      .when(hovered, el => el.child(h_flex().id(`space-settle-${w.id}`).absolute().right(6).bottom(4).size(20)
         .items_center().justify_center().rounded(6).border_1().border_color(t.border).bg(on ? t.selected : t.raised)
         .text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground).bg(t.hover))
         .tooltip("Settle (archive)")
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.settle(w, cx); })
-        .child(svg("mods/workspace-chrome/archive.svg").size(14).flex_none())));
+        .child(svg("mods/workspace-chrome/archive.svg").size(12).flex_none())));
   }
 
   compact({ w }, t, fill) {
