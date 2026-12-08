@@ -1,7 +1,7 @@
 // The default part: the bar. Also runs the key commands (new_worktree, open_worktree).
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme } from "herdr";
+import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared } from "herdr";
 import { newWorktree, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
@@ -35,7 +35,10 @@ export default class Bar {
         const c = await nextCommand();
         try {
           const folder = activeFolder();
-          if (c === "new_worktree") await newWorktree(folder);
+          if (c === "new_worktree") {
+            notify({ title: "Creating worktree...", level: "info", timeout: 4000 });
+            await newWorktree(folder);
+          }
           else if (c === "open_worktree") {
             openOverlay({ mod: "lago-bar", kind: "dialog", width: 520, height: 420, props: { part: "open", folder } });
           }
@@ -127,10 +130,21 @@ export default class Bar {
         : svg(`mods/lago-bar/${item.icon}.svg`).size(15));
   }
 
+  // Left-most pill while a worktree flow runs (shared "lago.pending"), same in every space.
+  pendingPill(t, pending) {
+    const label = String(pending.label);
+    const short = label.length > 28 ? `${label.slice(0, 27)}...` : label;
+    return h_flex().id("lago-pending").h(26).px(8).gap(6).mr(4).flex_none().items_center().rounded(7)
+      .text_size(12.5).text_color(t.accent)
+      .tooltip(label)
+      .child(svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.accent).spin(900))
+      .child(div().child(short));
+  }
+
   render(cx) {
     this.refreshFront(cx);
     const t = theme();
-    const bar = h_flex().size_full().pt(11).pr(8).gap(3).items_center().justify_end();
+    let bar = h_flex().size_full().pt(11).pr(8).gap(3).items_center().justify_end();
     const folder = activeFolder();
     const branch = spaces().find((x) => x.active)?.branch ?? null;
     this.refreshPrs(folder, branch, cx);
@@ -140,6 +154,8 @@ export default class Bar {
       this.plainButton(t, "lago-vscode", "vscode", "Open in VS Code", !folder, () => openVsCode(folder).catch((e) => fail("VS Code failed", e))),
       this.plainButton(t, "lago-pr", "pr", prTip, prs.length === 0, (_e, cx) => this.clickPr(prs, cx)),
     ];
+    const pending = shared("lago.pending");
+    if (pending) bar = bar.child(this.pendingPill(t, pending));
     if (!this.front.front) return bar.children(tail);
     return bar
       .child(

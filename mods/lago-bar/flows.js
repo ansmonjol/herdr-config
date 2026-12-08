@@ -54,15 +54,38 @@ export async function isFront(folder) {
   return r.ok && r.out === `${FRONT_MAIN}/.git`;
 }
 
+// Shared "pending" pill state. Set synchronously (before any await) so every mod shows it at once.
+// Cleared only if it is still ours (compare `at`), so overlapping flows do not wipe each other.
+export function startPending(label) {
+  let mine = { label, at: Date.now() };
+  setShared("lago.pending", mine);
+  return {
+    update(next) {
+      if (shared("lago.pending")?.at !== mine.at) return;
+      mine = { label: next, at: mine.at };
+      setShared("lago.pending", mine);
+    },
+    done() {
+      if (shared("lago.pending")?.at === mine.at) setShared("lago.pending", null);
+    },
+  };
+}
+
 export async function createWorktree(repo, branch, { track = false } = {}) {
   const path = worktreePath(home(), repo.name, branch);
   if (track) {
-    await git(repo.main, ["fetch", "origin", branch], 60000);
+    const fetched = await git(repo.main, ["fetch", "--no-tags", "origin", branch], 10000);
     const local = await git(repo.main, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
     if (local.ok) await gitOrThrow(repo.main, ["worktree", "add", path, branch], 180000);
-    else await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`], 180000);
+    else {
+      if (!fetched.ok) {
+        const known = await git(repo.main, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
+        if (!known.ok) throw new Error(fetched.err || `Could not fetch origin/${branch}`);
+      }
+      await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`], 180000);
+    }
   } else {
-    await git(repo.main, ["fetch", "origin", "main"], 60000);
+    await git(repo.main, ["fetch", "--no-tags", "origin", "main"], 10000);
     const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
     await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"], 180000);
   }
@@ -99,33 +122,45 @@ export async function openSpace(path, { fresh = false, work = {} } = {}) {
 }
 
 export async function newWorktree(folder) {
-  const repo = folder ? await repoOf(folder) : null;
-  if (!repo) {
-    run("space.new");
-    return;
+  const name = autoName();
+  const p = startPending(`Creating ${name}`);
+  try {
+    const repo = folder ? await repoOf(folder) : null;
+    if (!repo) {
+      run("space.new");
+      return;
+    }
+    const path = await createWorktree(repo, name);
+    await openSpace(path, { fresh: true, work: {} });
+  } finally {
+    p.done();
   }
-  const path = await createWorktree(repo, autoName());
-  await openSpace(path, { fresh: true, work: {} });
 }
 
 export async function openPr(url, work = {}) {
   const ref = prRef(url);
   if (!ref) throw new Error("Not a GitHub pull request URL");
-  const local = LOCAL_REPOS[`${ref.owner}/${ref.repo}`];
-  if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
-  const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
-  if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
-  let info;
-  try { info = JSON.parse(gh.stdout); } catch { throw new Error("Could not read pull request info"); }
-  if (info.isCrossRepository) throw new Error("PR from a fork: not supported");
-  const repo = await repoOf(local);
-  if (!repo) throw new Error(`Not a git repository: ${local}`);
-  const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
-  const found = findCheckout(list, info.headRefName);
-  const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
-  await openSpace(path, { fresh: !found, work });
-  const prev = shared("lago.prLinks") ?? {};
-  setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
+  const p = startPending(`Opening PR #${ref.number}`);
+  try {
+    const local = LOCAL_REPOS[`${ref.owner}/${ref.repo}`];
+    if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
+    const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
+    if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
+    let info;
+    try { info = JSON.parse(gh.stdout); } catch { throw new Error("Could not read pull request info"); }
+    if (info.isCrossRepository) throw new Error("PR from a fork: not supported");
+    const repo = await repoOf(local);
+    if (!repo) throw new Error(`Not a git repository: ${local}`);
+    const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
+    const found = findCheckout(list, info.headRefName);
+    if (!found) p.update(`Checking out ${info.headRefName}`);
+    const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
+    await openSpace(path, { fresh: !found, work });
+    const prev = shared("lago.prLinks") ?? {};
+    setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
+  } finally {
+    p.done();
+  }
 }
 
 // PRs for the folder's branch (per linked repo) plus recorded links. One repo failing is ignored.
