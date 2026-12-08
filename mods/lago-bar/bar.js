@@ -1,7 +1,7 @@
 // The default part: the bar. Also runs the key commands (new_worktree, open_worktree).
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared } from "herdr";
+import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, layout, run } from "herdr";
 import { newWorktree, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
@@ -20,6 +20,19 @@ const T3 = [
   { script: "t3:open", icon: "external", tip: "Open front in browser (t3:open)", timeout: 120000 },
   { script: "t3:down", icon: "stop", tip: "Stop front container (t3:down)", timeout: 120000 },
 ];
+
+// Block width: the bar sizes its own `lago-bar` block to what is visible (no blank area).
+const BTN = 26, GAP = 3, PAD_R = 8, REVIEW_W = 108, SLACK = 4;
+const pillWidth = (label) => 16 + 6 + 14 + 4 + Math.ceil(Math.min(String(label).length, 28) * 7);
+function findNode(n, id) {
+  if (!n || typeof n !== "object") return null;
+  if (n.id === id) return n;
+  for (const c of Array.isArray(n.children) ? n.children : []) {
+    const f = findNode(c, id);
+    if (f) return f;
+  }
+  return null;
+}
 
 const lastLine = (s) => (s ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
 const tail = (s) => (s ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-4).join("\n");
@@ -138,6 +151,17 @@ export default class Bar {
       .child(div().child(short));
   }
 
+  // Resize the block to its content, only when it differs from the current px and from the last request.
+  fitBlock(px) {
+    if (checking()) return;
+    let cur = null;
+    try { cur = findNode(layout(), "lago-bar")?.size?.px ?? null; } catch {}
+    if (cur === px) { this.wantPx = null; return; }
+    if (this.wantPx === px) return;
+    this.wantPx = px;
+    try { run("layout.resize", { id: "lago-bar", px }); } catch { this.wantPx = null; }
+  }
+
   render(cx) {
     this.refreshFront(cx);
     const t = theme();
@@ -152,7 +176,10 @@ export default class Bar {
       this.plainButton(t, "lago-pr", "pr", prTip, prs.length === 0, (_e, cx) => this.clickPr(prs, cx)),
     ];
     const pending = shared("lago.pending");
-    if (pending) bar = bar.child(this.pendingPill(t, pending));
+    const items = this.front.front ? 1 + T3.length + tail.length : tail.length;
+    let w = PAD_R + SLACK + items * BTN + (this.front.front ? REVIEW_W - BTN : 0) + (items - 1) * GAP;
+    if (pending) { bar = bar.child(this.pendingPill(t, pending)); w += pillWidth(pending.label) + 4 + GAP; }
+    this.fitBlock(w);
     if (!this.front.front) return bar.children(tail);
     return bar
       .child(
