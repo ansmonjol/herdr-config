@@ -59,12 +59,12 @@ export async function createWorktree(repo, branch, { track = false } = {}) {
   if (track) {
     await git(repo.main, ["fetch", "origin", branch], 60000);
     const local = await git(repo.main, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-    if (local.ok) await gitOrThrow(repo.main, ["worktree", "add", path, branch]);
-    else await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`]);
+    if (local.ok) await gitOrThrow(repo.main, ["worktree", "add", path, branch], 180000);
+    else await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`], 180000);
   } else {
     await git(repo.main, ["fetch", "origin", "main"], 60000);
     const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
-    await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"]);
+    await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"], 180000);
   }
   return path;
 }
@@ -115,14 +115,15 @@ export async function openPr(url, work = {}) {
   if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
   const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
   if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
-  const info = JSON.parse(gh.stdout);
+  let info;
+  try { info = JSON.parse(gh.stdout); } catch { throw new Error("Could not read pull request info"); }
   if (info.isCrossRepository) throw new Error("PR from a fork: not supported");
   const repo = await repoOf(local);
   if (!repo) throw new Error(`Not a git repository: ${local}`);
   const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
   const found = findCheckout(list, info.headRefName);
   const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
+  await openSpace(path, { fresh: !found, work });
   const prev = shared("lago.prLinks") ?? {};
   setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
-  await openSpace(path, { fresh: !found, work });
 }
