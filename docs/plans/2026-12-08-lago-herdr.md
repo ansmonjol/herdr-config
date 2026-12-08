@@ -183,3 +183,15 @@
 - If `layout.resize` on a non-resizable row child is refused, report it; fallback: measure via `.on_size_change` of an inner `h_flex` without `flex_1`.
 - Verify: `herdr-app check mods/lago-bar`, `herdr-app status` errors [], screenshots in a front and a non-front space (switch back to the originally active space).
 - Commit `feat(lago-bar): shrink block to its content`.
+
+### Task 5e: Fix Spin a review hang + cmd-r (owner bug report)
+
+Root cause (controller): `review.js` dismisses its popup, then `cx.spawn`s `openPr` in the popup's own copy. Herdr cancels a copy's tasks when its overlay closes, so the flow dies after its first await, leaving the pending pill and creating nothing.
+
+**Files:** Modify `mods/lago-bar/review.js`, `mods/lago-bar/bar.js`, `keys.json`.
+
+- Long flows run only in the Bar copy (layout block, lives as long as the layout). The popup hands off through shared state: `setShared("lago.request", {op: "review", url, at: Date.now()})` then dismisses. Bar consumes requests in render: if `shared("lago.request")` is set and its `at` is newer than the last one handled (remember on instance), clear it (`setShared("lago.request", null)`) and `cx.spawn` `openPr(url, {argv: ["claude"], task: "/review <url>"})` with errors -> notify. Requests older than 60000 ms are dropped.
+- Audit `open.js` (cmd-o dialog) for the same bug: it must not dismiss before the awaited flow finishes; if it does, route it through the same request (`op: "open-pr"` / `op: "open-path"`).
+- `keys.json` global: `"cmd-r": "lago-bar.review"`; Bar's nextCommand loop handles `review` by opening the review popup as a centered `kind: "dialog"` (width 360, height 56), only when the active space is front (else notify info `Spin a review works in the front repo`).
+- Verify: `herdr-app check mods/lago-bar`, `node --test`, `herdr-app status` errors []; owner retests.
+- Commit `fix(lago-bar): run review flow in the bar, add cmd-r`.
