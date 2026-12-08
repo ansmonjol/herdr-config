@@ -15,7 +15,8 @@ telemetry/, layouts/.state/.
 ## What is tracked
 
 - `layouts/my-main.json`: clone of shipped `main` (0.1.21). Differences: the spaces block
-  uses mod `my-side` (part `spaces`), and the `tabs-row` holds the `lago-bar` mod.
+  uses mod `my-side` (part `spaces`), and the `tabs-row` is `my-tabs` (part `tabs`),
+  `lago-bar`, then `tabs-panels` (`my-tabs` part `panels`), so Files/Changes are rightmost.
 - `keys.json`: changed keys: `cmd-n` lago-bar.new_worktree, `cmd-shift-n` space.new,
   `cmd-o` lago-bar.open_worktree, `cmd-r` lago-bar.review, `cmd-w` pane.close,
   `cmd-shift-w` tab.close.
@@ -29,6 +30,11 @@ telemetry/, layouts/.state/.
   changes, or on a detached HEAD, are kept (and stay listed); it never force-deletes.
   Settle skips t3:down when another live space uses the folder. Files: spaces.js, archive.js,
   agents.js, menus.js, sidebar.js, lago.js (pure helpers).
+- `mods/my-tabs/`: clone of `sheet-tabs` with a `part` prop. `tabs`: tabs, +, sidebar
+  restore and traffic-light padding, no panel buttons (tabs get that room). `panels`: only
+  the Files/Changes buttons (always labelled; window captions too on Windows/Linux), and it
+  alone remembers the shown panel per space (localStorage "panels", keyed by mod+props) and
+  restores it on space switch; it resizes block `tabs-panels` to fit. No part: shipped row.
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
   name, new git worktree plus space), open_worktree (dialog: checkout or PR URL), review
   (cmd-r, same as the "Spin a review" button: paste a PR URL, opens a space and asks claude
