@@ -173,3 +173,12 @@
 - [ ] Step 1: implement; the pill must appear in the same frame the key is handled (set shared state synchronously before any await).
 - [ ] Step 2: `herdr-app check mods/lago-bar`, `node --test`, `herdr-app status` errors []; screenshot with `lago.pending` set manually is not possible from shell, so verify by reading code + owner test.
 - [ ] Step 3: commit `feat(lago-bar): instant feedback while creating worktrees`.
+
+### Task 5d: lago-bar shrinks to its content (owner request)
+
+**Files:** Modify `mods/lago-bar/bar.js`.
+
+- The bar computes the width its visible items need (pending pill if any, front-only review + 3 t3 buttons when front, VS Code + PR always, gaps, right padding) from constants it already uses, and when that width differs from the `lago-bar` block's current px (`layout()` node `lago-bar` `size.px`), runs `run("layout.resize", {id: "lago-bar", px})` once per change (no loops: compare first). Outside front this must leave only VS Code + PR, no blank area.
+- If `layout.resize` on a non-resizable row child is refused, report it; fallback: measure via `.on_size_change` of an inner `h_flex` without `flex_1`.
+- Verify: `herdr-app check mods/lago-bar`, `herdr-app status` errors [], screenshots in a front and a non-front space (switch back to the originally active space).
+- Commit `feat(lago-bar): shrink block to its content`.
