@@ -107,7 +107,11 @@ export default class OpenDialog {
       .text_size(13)
       .child(div().font_semibold().text_color(t.foreground).child(`Open worktree${this.repo ? ` of ${this.repo.name}` : ""}`))
       .when(this.repo === undefined, (el) => el.child(div().text_color(t.muted).child("…")))
-      .when(this.repo === null && !this.error, (el) => el.child(div().text_color(t.muted).child("Not a git repository")))
+      .when(this.repo === null && !this.error, (el) => el.child(
+        v_flex().flex_1().items_center().justify_center().gap(6).text_center()
+          .child(div().text_size(14).font_semibold().text_color(t.foreground)
+            .child(`${tilde(props()?.folder || home())} isn't a git repo`))
+          .child(div().text_color(t.muted).child("Switch to a repo space to open its worktrees, or paste a PR URL there."))))
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
       .when(Boolean(this.repo), (el) =>
         el
