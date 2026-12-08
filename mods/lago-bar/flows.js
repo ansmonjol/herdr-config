@@ -1,5 +1,5 @@
 // Worktree and review flows for lago-bar. Needs a live Herdr (herdr-app do, hc, git, gh).
-import { exec, hc, run, home, spaces, panes, shared, setShared } from "herdr";
+import { exec, hc, run, home, spaces, panes, shared, setShared, notify } from "herdr";
 import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN, LINKED_REPOS, mergePrs } from "./lib.js";
 
 export const LOCAL_REPOS = {
@@ -74,7 +74,7 @@ export function startPending(label) {
 export async function createWorktree(repo, branch, { track = false } = {}) {
   const path = worktreePath(home(), repo.name, branch);
   if (track) {
-    const fetched = await git(repo.main, ["fetch", "--no-tags", "origin", branch], 10000);
+    const fetched = await git(repo.main, ["fetch", "--no-tags", "origin", branch], 10000).catch((e) => ({ ok: false, out: "", err: String(e?.message ?? e) }));
     const local = await git(repo.main, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
     if (local.ok) await gitOrThrow(repo.main, ["worktree", "add", path, branch], 180000);
     else {
@@ -85,7 +85,7 @@ export async function createWorktree(repo, branch, { track = false } = {}) {
       await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`], 180000);
     }
   } else {
-    await git(repo.main, ["fetch", "--no-tags", "origin", "main"], 10000);
+    await git(repo.main, ["fetch", "--no-tags", "origin", "main"], 10000).catch((e) => ({ ok: false, out: "", err: String(e?.message ?? e) }));
     const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
     await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"], 180000);
   }
@@ -130,6 +130,7 @@ export async function newWorktree(folder) {
       run("space.new");
       return;
     }
+    notify({ title: `Creating ${name}...`, level: "info", timeout: 4000 });
     const path = await createWorktree(repo, name);
     await openSpace(path, { fresh: true, work: {} });
   } finally {

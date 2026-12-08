@@ -35,10 +35,7 @@ export default class Bar {
         const c = await nextCommand();
         try {
           const folder = activeFolder();
-          if (c === "new_worktree") {
-            notify({ title: "Creating worktree...", level: "info", timeout: 4000 });
-            await newWorktree(folder);
-          }
+          if (c === "new_worktree") await newWorktree(folder);
           else if (c === "open_worktree") {
             openOverlay({ mod: "lago-bar", kind: "dialog", width: 520, height: 420, props: { part: "open", folder } });
           }
