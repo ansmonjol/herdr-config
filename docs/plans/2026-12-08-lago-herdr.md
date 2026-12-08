@@ -4,7 +4,7 @@
 
 **Goal:** Lago-front-aware Herdr setup: t3 + review + VS Code + PR buttons in the top bar, 2-line space cards with settle/archive, cmd-n/cmd-o worktree flows with a background install tab, config versioned on GitHub.
 
-**Architecture:** Personal layout `my-main` (clone of shipped `main`) points its Spaces block at `my-side` (clone of shipped `sheet-side`) and adds a `lago-bar` block right of the shipped tab bar. Pure logic (parsers, names, paths) lives in `mods/lago-bar/lib.js` with no imports, unit-tested with `node --test`. Herdr-facing flows (create/open worktree, install tab, archive) live in `mods/lago-bar/flows.js`, imported by both mods.
+**Architecture:** Personal layout `my-main` (clone of shipped `main`) points its Spaces block at `my-side` (clone of shipped `sheet-side`) and adds a `lago-bar` block right of the shipped tab bar. Herdr forbids imports across mod folders, so each mod owns its code: `mods/lago-bar/lib.js` (pure worktree/PR helpers) + `mods/lago-bar/flows.js` (create/open worktree, install tab, PRs, VS Code); `mods/my-side/lago.js` (pure card/archive helpers) + `mods/my-side/archive.js` (archive/restore/clean). Pure files have no imports and are unit-tested with `node --test`. Mods talk only through `shared()` state (`lago.archived`, `lago.prLinks`).
 
 **Tech Stack:** Herdr app mods (gpui-kit JS, `herdr` module, see `AGENTS.md`, `herdr.d.ts`, `gpui-kit.d.ts` in `~/.config/herdr-app`), git, gh, pnpm, node 25 test runner.
 
@@ -53,7 +53,7 @@
 
 **Files:**
 - Create: `mods/lago-bar/lib.js` (no imports; ES module)
-- Test: `tests/lib.test.mjs` (`node --test tests/`)
+- Test: `tests/lib.test.mjs` (`node --test`)
 
 **Interfaces (Produces):**
 - `FRONT_MAIN: string` = `/Users/alexandremonjol/Developer/work/lago/front`
@@ -61,18 +61,14 @@
 - `slug(branch: string): string` (copy from `mods/worktree/main.js`)
 - `worktreePath(home: string, repo: string, branch: string): string` -> `${home}/.herdr/worktrees/${repo}/${slug(branch)}`
 - `prRef(text: string): {owner, repo, number, url} | null` (github.com `/<o>/<r>/pull/<n>` with any suffix, trimmed)
-- `parseShortstat(out: string): {ins: number, del: number, files: number}` (zeros on empty)
 - `parseWorktrees(porcelain: string): {path, branch, main}[]` (skip `bare`/`prunable`)
 - `findCheckout(list, branch): {path,...} | undefined`
-- `isUnder(path: string, dir: string): boolean`
-- `statusLabel(status: Status|null): {text, tone}` -> `working`->`working`, `blocked`->`needs you`, `done`->`done`, `idle`->`idle`, null->`no agent`; tone = theme key (`working`/`blocked`/`done`/`idle`/`dim`)
-- `cleanSummary(archived, herdrDir): {deletable: Entry[], listOnly: Entry[], dirtyCount: number}` (Entry = archive record incl. `dirty: number`)
 
-- [ ] Step 1: write tests, including: `prRef("https://github.com/getlago/lago-front/pull/4571/files \n")` -> `{owner:"getlago",repo:"lago-front",number:4571,...}`; `prRef("https://example.com/x")` -> null; `autoName(() => 0)` matches `/^wt\/[a-z]+-[a-z]+-\d{2}$/`; `slug("feat/BIL-1 x")` -> `feat-BIL-1-x`; `parseShortstat(" 3 files changed, 142 insertions(+), 38 deletions(-)")` -> `{files:3,ins:142,del:38}`; `parseShortstat(" 1 file changed, 2 insertions(+)")` -> `{files:1,ins:2,del:0}`; porcelain sample with a prunable block is skipped and first is `main:true`; `isUnder("/a/b/c","/a/b")` true, `isUnder("/a/bc","/a/b")` false; `cleanSummary` splits `~/.herdr/worktrees/...` vs `~/.t3/...` entries and main checkouts go to `listOnly`.
-- [ ] Step 2: run `node --test tests/`; expect FAIL (module missing).
+- [ ] Step 1: write tests, including: `prRef("https://github.com/getlago/lago-front/pull/4571/files \n")` -> `{owner:"getlago",repo:"lago-front",number:4571,...}`; `prRef("https://example.com/x")` -> null; `autoName(() => 0)` matches `/^wt\/[a-z]+-[a-z]+-\d{2}$/`; `slug("feat/BIL-1 x")` -> `feat-BIL-1-x`; porcelain sample with a prunable block is skipped and first is `main:true`; `findCheckout` finds by branch.
+- [ ] Step 2: run `node --test`; expect FAIL (module missing).
 - [ ] Step 3: implement `lib.js`.
-- [ ] Step 4: `node --test tests/` PASS.
-- [ ] Step 5: commit `feat(lago-bar): pure helpers for worktrees, PR URLs and git output`.
+- [ ] Step 4: `node --test` PASS.
+- [ ] Step 5: commit `feat(lago-bar): pure helpers for worktrees and PR URLs`.
 
 ### Task 3: Flows `mods/lago-bar/flows.js`
 
@@ -88,13 +84,10 @@
   - `openSpace(path, {fresh, work: {argv?, task?}}): Promise<void>`: if a space already shows `path` -> `space.select` (and if `work.argv`, `tab.new` there focused). Else via `herdr-app do space.new --folder <path>`: when `fresh && isFront(path)`: rename its tab `install`, `hc send <terminal> "pnpm install && exit\n"`, then `herdr-app do tab.new --space <id> --folder <path> [--argv ... --task ...]` focused. Otherwise just focus the new space, and if `work.argv`, run the agent in its first tab (`tab.new` + close the plain one is not needed: pass `--argv/--task` to `space.new`).
   - `newWorktree(folder)`: cmd-n. `repoOf` null -> `run("space.new")`. Else `createWorktree(repo, autoName())` then `openSpace(path, {fresh:true, work:{}})`.
   - `openPr(url, work)`: `prRef` null -> throw "Not a GitHub pull request URL". `gh pr view <url> --json headRefName,isCrossRepository,number,title` (cwd FRONT repo main); cross-repo -> throw "PR from a fork: not supported". Existing checkout (`findCheckout`) -> `openSpace(path,{fresh:false, work})`; else `createWorktree(repo, head, {track:true})` -> `openSpace(path,{fresh:true, work})`.
-  - `archive(space, git)` (`git` = the card info incl. `branch`, `dirty`): if front worktree: `pnpm run t3:down` in its folder (timeout 120000; failure -> `notify` warning, continue). Push `{id, name, folder, branch, repo, dirty, color: shared("space.colors")[id], at: Date.now()}` to `shared("lago.archived")`; `run("space.close", {id, confirmed: true})`.
-  - `restore(entry)`: `run("space.new", {folder})`, remove entry.
-  - `clean()`: per `cleanSummary`: `git worktree remove --force <path>` from its repo main; `list-only` entries just dropped; empties list; returns `{removed, failed}`.
 
 - [ ] Step 1: implement. No automated tests (flows need a live Herdr); they are exercised by the manual checks in Tasks 4 to 6.
-- [ ] Step 2: `herdr-app check mods/lago-bar` passes and `node --test tests/` still passes.
-- [ ] Step 3: commit `feat(lago-bar): worktree, review and archive flows`.
+- [ ] Step 2: `herdr-app check mods/lago-bar` passes and `node --test` still passes.
+- [ ] Step 3: commit `feat(lago-bar): worktree and review flows`.
 
 ### Task 4: Keys + commands (cmd-n, cmd-shift-n, cmd-o, front detection)
 
@@ -132,7 +125,7 @@
 - flows: `prsFor(folder, branch): Promise<Pr[]>` (skip `main`/`master` for branch match; `gh pr list --repo <r> --head <branch> --state all --limit 5 --json number,title,url,state,isDraft` per repo in parallel; failures of one repo ignored), `openUrl(url)` -> `exec("open", [url])`, `openVsCode(folder)` -> `exec("code", [folder])`, fallback `exec("open", ["-a", "Visual Studio Code", folder])` on failure.
 
 - [ ] Step 1: tests: `mergePrs` dedupes same url from link + branch match, puts OPEN before MERGED, includes a link-only PR; `prLabel` formats as above.
-- [ ] Step 2: `node --test tests/` FAIL, implement lib, PASS.
+- [ ] Step 2: `node --test` FAIL, implement lib, PASS.
 - [ ] Step 3: bar: two 26px icon buttons at the far right (after t3 icons): VS Code (tooltip `Open in VS Code`), PR (tooltip `Open pull request` / `N pull requests` / `No pull request for <branch>`, dimmed when none). PR list cached in the view keyed `folder|branch` for 60000 ms, refreshed on change of active space/branch (`spaces().find(s=>s.active).branch`). One PR: click opens it. Several: `openOverlay({mod:"lago-bar", kind:"popup", width:340, props:{part:"prs", prs}})` listing `prLabel` rows, click -> `openUrl` + close.
 - [ ] Step 4: `herdr-app check mods/lago-bar` passes. Manual: in a worktree with a front PR, click opens browser on it; in a branch that also has a lago-api PR, popup lists both; in `.herdr` space, PR button dimmed, VS Code opens the folder.
 - [ ] Step 5: commit `feat(lago-bar): VS Code and pull request buttons`.
@@ -140,7 +133,15 @@
 ### Task 6: Space cards, settle, archived section
 
 **Files:**
+- Create: `mods/my-side/lago.js` (no imports), test `tests/my-side.test.mjs`
+- Create: `mods/my-side/archive.js` (imports `herdr`, `./lago.js`)
 - Modify: `mods/my-side/spaces.js` (`check()`, `row()`, `rows()`/`grouped()`)
+
+**Interfaces (Produces):**
+- lago.js: `FRONT_MAIN = "/Users/alexandremonjol/Developer/work/lago/front"`; `parseShortstat(out): {ins, del, files}` (zeros on empty); `isUnder(path, dir): boolean`; `statusLabel(status): {text, tone}` (`working`->`working`, `blocked`->`needs you`, `done`->`done`, `idle`->`idle`, null->`no agent`; tone = theme key `working`/`blocked`/`done`/`idle`/`dim`); `cleanSummary(archived, herdrWorktreesDir): {deletable, listOnly, dirtyCount}` (Entry = archive record incl. `dirty`, `linked`); `ago(ms, now): string` (`5m`, `2h`, `3d`).
+- archive.js: `archive(space, info)` (`info` = card git info incl. `branch`, `dirty`, `linked`, `repoMain`): if front worktree (git common dir of folder == `FRONT_MAIN/.git` and linked): `exec("pnpm", ["run","t3:down"], {cwd: folder, timeout:120000})`, failure -> `notify` warning, continue. Push `{id, name, folder, branch, repoMain, linked, dirty, color: shared("space.colors")?.[id], at: Date.now()}` to `shared("lago.archived")`; `run("space.close", {id, confirmed: true})`. `restore(entry)`: `run("space.new", {folder})`, remove entry. `clean()`: per `cleanSummary`: `git worktree remove --force <path>` (cwd `repoMain`); list-only entries dropped; returns `{removed, failed}`.
+
+- [ ] Step 0: tests for lago.js: `parseShortstat(" 3 files changed, 142 insertions(+), 38 deletions(-)")` -> `{files:3,ins:142,del:38}`; `parseShortstat(" 1 file changed, 2 insertions(+)")` -> `{files:1,ins:2,del:0}`; `parseShortstat("")` zeros; `isUnder("/a/b/c","/a/b")` true, `isUnder("/a/bc","/a/b")` false; `cleanSummary` puts `~/.herdr/worktrees/...` linked entries in `deletable`, `~/.t3/...` and non-linked (main checkout) entries in `listOnly`, counts dirty deletable; `statusLabel(null).text === "no agent"`. Run FAIL, implement, PASS.
 
 - [ ] Step 1: `check()`: also run `git diff --shortstat origin/main...HEAD` and `git status --porcelain` (count lines) in the same pass (use `both()` / extra `Promise.all`), store `diff: parseShortstat(...)`, `dirty: n` on the info object.
 - [ ] Step 2: `row()` becomes a 2-line card (h ~46, worktree rows indented as today): line 1 = mark + branch (main checkout: space name) left, `+ins -del` right (`t.ansi2`/`t.ansi1`, hidden when both 0); line 2 = status dot + `statusLabel(w.status).text` + program name of the space's first agent (`agents().find(a => a.space === w.id)?.program.name`) left, `↑a ↓b` and `n dirty` right (hidden when 0). Keep click/drag/right-click behavior.
