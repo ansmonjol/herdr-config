@@ -166,15 +166,20 @@ export class SpaceList {
     if (ghostChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
   }
 
-  // cmd-n's worktree before its space exists: lago-bar puts { branch, repoMain, path } in
-  // shared "lago.pending".ghost. The card stays until the space's own card is listed
-  // (grouped() drops it), or 3 s after the flow ends without one (it failed).
+  // A cmd-n / cmd-o space before it exists: lago-bar puts { key, branch, repoMain, path?, status? }
+  // in shared "lago.pending".ghost (cmd-o learns branch and path after `gh pr view`, so they
+  // can change under the same key). The card stays until the space's own card is listed
+  // (withGhost drops it), or 3 s after the flow ends without one (it failed).
   trackGhost(now) {
-    const next = shared("lago.pending")?.ghost ?? null;
+    const pending = shared("lago.pending");
+    const next = pending?.ghost ?? null;
     const was = this.ghost;
-    if (next?.path) {
+    // Per flow (pending.at), so opening the same PR again later shows a card again.
+    const key = next ? `${pending.at}|${next.key ?? next.path}` : null;
+    if (key) {
       // Not again once its real card took over (this.ghostDone, set by withGhost).
-      if (next.path !== this.ghostDone && (was?.path !== next.path || !was.live)) this.ghost = { ...next, live: true };
+      const text = JSON.stringify(next);
+      if (key !== this.ghostDone && (was?.text !== text || !was.live)) this.ghost = { ...next, key, text, live: true };
     } else if (was?.live) {
       this.ghost = { ...was, live: false, until: now + 3000 };
     } else if (was && now > was.until) {
@@ -187,9 +192,9 @@ export class SpaceList {
   withGhost(rows) {
     const g = this.ghost;
     if (!g) return rows;
-    const here = (p) => p && p.replace(/\/+$/, "") === g.path;
+    const here = (p) => Boolean(g.path && p) && p.replace(/\/+$/, "") === g.path;
     if (rows.some((r) => here(r.g?.top) || here(r.w.folder))) {
-      this.ghostDone = g.path;
+      this.ghostDone = g.key;
       this.ghost = null;
       return rows;
     }
@@ -208,17 +213,17 @@ export class SpaceList {
   ghostRow(g, tree, t, collapsed) {
     if (collapsed) {
       return railCell(h_flex().id("space-ghost").w(RAIL_CELL).h(26).rounded(6).justify_center().items_center()
-        .text_color(t.dim).tooltip(`Creating ${g.branch}`).child("…"));
+        .text_color(t.dim).tooltip(`${g.status ?? "Creating worktree…"} ${g.branch}`).child("…"));
     }
     return v_flex().id("space-ghost").px(8).h(46).flex_none().gap(3).justify_center().rounded(7).opacity(0.7)
-      .tooltip(g.path)
+      .tooltip(g.path ?? g.branch)
       .child(h_flex().gap(9).items_center()
         .when(tree, (el) => el.pl(22))
         .child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(g.branch)))
       .child(h_flex().pl(tree ? 22 + 13 + 9 : 15 + 9).gap(5).items_center().text_size(11.5).text_color(t.dim)
         .child(div().size(6).rounded(3).flex_none().bg(t.dim))
-        .child(div().flex_none().child("Creating worktree…")));
+        .child(div().flex_none().child(g.status ?? "Creating worktree…")));
   }
 
   // The confirm dialog can only run a command: it runs `my-side.settle` (the space
@@ -874,17 +879,16 @@ export class SpaceList {
     // Each space's first agent, for its card ("Claude Code").
     this.programs = new Map();
     if (!collapsed) for (const a of agents()) if (!this.programs.has(a.space)) this.programs.set(a.space, a.program?.name);
-    const list = this.grouped(t, collapsed, sp, ms, colors);
-    return collapsed ? list : [...list, ...this.archivedRows(t)];
+    return this.grouped(t, collapsed, sp, ms, colors);
   }
 
-  // "Archived N" (folded by default), Clean on its right; rows: branch and when, click restores.
-  archivedRows(t) {
+  // Pinned under the scrolling list (bottom of the block, above Agents): "Archived N" (folded by
+  // default), Clean on its right; open, its rows (branch and when, click restores) scroll on their own.
+  archivedSection(t) {
     const list = archived();
-    if (!list.length) return [];
+    if (!list.length) return null;
     const open = this.archOpen;
-    const head = h_flex().id("archived-head").h(26).mt(8).flex_none().px(8).gap(7).items_center().rounded(7)
-      .border_t(1).border_color(t.border)
+    const head = h_flex().id("archived-head").h(26).flex_none().px(8).gap(7).items_center().rounded(7)
       .text_size(11).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover))
       .on_click((_e, cx) => {
         this.archOpen = !open;
@@ -898,14 +902,17 @@ export class SpaceList {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { cx.stop_propagation(); this.askClean(); })
         .child("Clean"));
-    if (!open) return [head];
+    // A hairline like the ones over Agents and the footer separates it from the spaces.
+    const box = v_flex().flex_none().px(8).pt(4).pb(4).border_t(1).border_color(t.border).child(head);
+    if (!open) return box;
     const now = Date.now();
-    return [head, ...[...list].reverse().map((e, n) => h_flex().id(`archived-${n}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
+    // About 6 rows, then the archived rows scroll; the spaces list above keeps the rest.
+    return box.child(v_flex().id("archived-list").flex_none().max_h(160).overflow_y_scrollbar().mode("hover").children([...list].reverse().map((e, n) => h_flex().id(`archived-${n}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
       .text_size(12).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
       .tooltip(`Restore ${e.folder}`)
       .on_click(() => restore(e))
       .child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().child(e.branch || e.name || e.folder))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(e.at, now))))];
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(e.at, now))))));
   }
 }

@@ -139,7 +139,8 @@ export async function newWorktree(folder) {
       return;
     }
     // my-side draws a placeholder card for `ghost` under the repo until the space is listed.
-    p.update(`Creating ${name}`, { ghost: { branch: name, repoMain: repo.main, path: worktreePath(home(), repo.name, name) } });
+    const dest = worktreePath(home(), repo.name, name);
+    p.update(`Creating ${name}`, { ghost: { key: dest, branch: name, repoMain: repo.main, path: dest } });
     notify({ title: `Creating ${name}...`, level: "info", timeout: 4000 });
     const path = await createWorktree(repo, name);
     const front = await isFront(path);
@@ -159,6 +160,9 @@ export async function openPr(url, work = {}) {
   try {
     const local = LOCAL_REPOS[`${ref.owner}/${ref.repo}`];
     if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
+    // my-side's placeholder card (see newWorktree): "PR #n" until gh tells the branch and folder.
+    const ghost = { key: ref.url, branch: `PR #${ref.number}`, repoMain: local, status: "Opening PR…" };
+    p.update(`Opening PR #${ref.number}`, { ghost });
     const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
     if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
     let info;
@@ -168,7 +172,10 @@ export async function openPr(url, work = {}) {
     if (!repo) throw new Error(`Not a git repository: ${local}`);
     const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
     const found = findCheckout(list, info.headRefName);
-    if (!found) p.update(`Checking out ${info.headRefName}`);
+    const label = found ? `Opening PR #${ref.number}` : `Checking out ${info.headRefName}`;
+    p.update(label, { ghost: { ...ghost, branch: info.headRefName, repoMain: repo.main,
+      path: found ? found.path : worktreePath(home(), repo.name, info.headRefName),
+      status: found ? "Opening…" : "Checking out…" } });
     const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
     await openSpace(path, { fresh: !found, work });
     const prev = shared("lago.prLinks") ?? {};

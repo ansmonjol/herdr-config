@@ -22,7 +22,7 @@ const T3 = [
 ];
 
 // Block width: the bar sizes its own `lago-bar` block to what is visible (no blank area).
-const BTN = 26, GAP = 3, PAD_R = 8, REVIEW_W = 108, SLACK = 4;
+const BTN = 26, GAP = 3, PAD_R = 8, REVIEW_W = 114, SLACK = 4;
 const pillWidth = (label) => 16 + 6 + 14 + 4 + Math.ceil(Math.min(String(label).length, 28) * 7);
 function findNode(n, id) {
   if (!n || typeof n !== "object") return null;
@@ -59,7 +59,7 @@ export default class Bar {
           }
           else if (c === "review") {
             if (this.front.front) openOverlay({ mod: "lago-bar", kind: "dialog", width: 360, height: 56, props: { part: "review" } });
-            else notify({ title: "Spin a review works in the front repo", level: "info" });
+            else notify({ title: "Start a review works in the front repo", level: "info" });
           } else if (c === "open_worktree") {
             openOverlay({ mod: "lago-bar", kind: "dialog", width: 520, height: 420, props: { part: "open", folder } });
           }
@@ -220,7 +220,7 @@ export default class Bar {
           .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => openOverlay({ mod: "lago-bar", kind: "popup", width: 360, height: 56, at: "pointer", props: { part: "review" } }))
-          .child(div().child("Spin a review")),
+          .child(div().child("Start a review")),
       )
       .children(T3.map((item) => this.iconButton(t, item, cx)))
       .children(tail);

@@ -25,7 +25,8 @@ telemetry/, layouts/.state/.
 - `mods/my-side/`: clone of `sheet-side` (place none, used by the layout). Spaces list as
   two-line cards (branch and diff vs origin/main, agent status, ahead/behind, dirty files),
   worktrees grouped under their checkout. Hover to settle (archive), click an archived
-  space to restore. A worktree space closed another way is auto-archived. Clean removes
+  space to restore. The Archived section is pinned at the bottom of the spaces block (just
+  above Agents), outside the scrolling list; open, it scrolls on its own past ~6 rows. A worktree space closed another way is auto-archived. Clean removes
   archived worktree folders without `--force`: worktrees with uncommitted or untracked
   changes, or on a detached HEAD, are kept (and stay listed); it never force-deletes.
   Settle skips t3:down when another live space uses the folder. Files: spaces.js, archive.js,
@@ -37,7 +38,7 @@ telemetry/, layouts/.state/.
   restores it on space switch; it resizes block `tabs-panels` to fit. No part: shipped row.
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
   name, new git worktree plus space), open_worktree (dialog: checkout or PR URL), review
-  (cmd-r, same as the "Spin a review" button: paste a PR URL, opens a space and asks claude
+  (cmd-r, same as the "Start a review" button: paste a PR URL, opens a space and asks claude
   to review). Also three t3 buttons (t3:up, t3:open, t3:down), a PR links menu, VS Code
   button and a pending pill. Files: bar.js (default part), open.js, review.js, prs.js,
   flows.js (needs live Herdr, git, gh), lib.js (pure helpers).
@@ -47,8 +48,10 @@ telemetry/, layouts/.state/.
 ## Shared state keys (shared() / setShared())
 
 - `lago.pending`: running worktree flow `{ at, label, ghost? }`; the bar shows a pill, cleared
-  when done. `ghost: { branch, repoMain, path }` (cmd-n only): my-side draws a placeholder card
-  under that repo until the real space's card is listed (or 3 s after a failed flow).
+  when done. `ghost: { key, branch, repoMain, path?, status? }` (cmd-n, and PR opens from
+  cmd-o / review): my-side draws a placeholder card under that repo until the real space's
+  card is listed (or 3 s after a failed flow). A PR's ghost starts as "PR #n" with no path,
+  then gets branch and path after `gh pr view`.
 - `lago.request`: `{ op: "review" | "open-pr", url, at }` or `{ op: "open-path", path, at }`, handed from the popups to the bar.
 - `lago.prLinks`: `{ [worktreePath]: [prUrl, ...] }`, feeds the PR links menu; Clean prunes removed folders.
 - `lago.archived`: archived spaces list, written by my-side, readable by other mods.

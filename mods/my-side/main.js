@@ -126,7 +126,11 @@ export default class SheetSide extends View {
           cx.notify();
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
-        .children(spaceRows));
+        .children(spaceRows))
+      .when(!narrow, el => {
+        const archived = this.spaces.archivedSection(t);
+        return archived ? el.child(archived) : el;
+      });
   }
 
   agentList(t, narrow) {
