@@ -85,12 +85,17 @@ export async function createWorktree(repo, branch, { track = false } = {}) {
       await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`], 180000);
     }
   } else {
-    await git(repo.main, ["fetch", "--no-tags", "origin", "main"], 10000).catch((e) => ({ ok: false, out: "", err: String(e?.message ?? e) }));
+    // No fetch here: it costs seconds of network before the space can appear. Branch from the
+    // last-known origin/main; the caller catches up once the space is open (see CATCH_UP).
     const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
     await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"], 180000);
   }
   return path;
 }
+
+// Brings a fresh worktree (branched from a possibly stale origin/main) up to date.
+// ff-only: never merges, and does nothing once the branch has its own commits.
+const CATCH_UP = ["pull", "--ff-only", "--no-tags", "-q", "origin", "main"];
 
 // A space's place: its first terminal's live folder, else where it was made.
 function place(s, all) {
@@ -98,7 +103,7 @@ function place(s, all) {
   return all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || null;
 }
 
-export async function openSpace(path, { fresh = false, work = {} } = {}) {
+export async function openSpace(path, { fresh = false, work = {}, catchUp = false } = {}) {
   const paneList = panes();
   const existing = spaces().find((s) => {
     const at = place(s, paneList)?.replace(/\/+$/, "");
@@ -113,7 +118,10 @@ export async function openSpace(path, { fresh = false, work = {} } = {}) {
     const made = await doCmd("space.new", ["--folder", path]);
     await doCmd("tab.rename", ["--id", made.tab, "--name", "install"]);
     // hc send pastes the text, then presses Enter itself.
-    const sent = await hc(["send", made.terminal, "pnpm install && exit"]);
+    // With catchUp, pull first so pnpm installs against the final lockfile; a failed pull
+    // (offline) still installs.
+    const pull = catchUp ? `git ${CATCH_UP.join(" ")}; ` : "";
+    const sent = await hc(["send", made.terminal, `${pull}pnpm install && exit`]);
     if (sent.code !== 0) throw new Error(sent.stderr?.trim() || "could not start pnpm install");
     await doCmd("tab.new", ["--space", made.space, "--folder", path, ...workArgs(work)]);
     return;
@@ -132,7 +140,11 @@ export async function newWorktree(folder) {
     }
     notify({ title: `Creating ${name}...`, level: "info", timeout: 4000 });
     const path = await createWorktree(repo, name);
-    await openSpace(path, { fresh: true, work: {} });
+    const front = await isFront(path);
+    await openSpace(path, { fresh: true, work: {}, catchUp: true });
+    p.done();
+    // Front pulls in its install tab; other repos catch up here, after the space is shown.
+    if (!front) await git(path, CATCH_UP, 30000).catch(() => null);
   } finally {
     p.done();
   }

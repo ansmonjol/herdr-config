@@ -63,6 +63,9 @@ telemetry/, layouts/.state/.
   keeps reading.
 - Saving a mod hot-reloads it and kills in-flight flows. Do not edit lago-bar while a
   worktree or review flow is running.
+- cmd-n must not wait on the network: the worktree branches from the last-known
+  origin/main, then `git pull --ff-only origin main` runs after the space opens (front: in the
+  install tab, before pnpm install; other repos: in the background).
 - `exec` rejects on timeout: wrap in try/catch and treat it as a failure.
 - Shipped mods and layouts are overwritten on start. Never edit them; clone first
   (`cloned_from`), and keep untouched shipped mods untracked.
