@@ -1,0 +1,128 @@
+// Worktree and review flows for lago-bar. Needs a live Herdr (herdr-app do, hc, git, gh).
+import { exec, hc, run, home, spaces, panes, shared, setShared } from "herdr";
+import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN } from "./lib.js";
+
+export const LOCAL_REPOS = {
+  "getlago/lago-front": FRONT_MAIN,
+  "getlago/lago-api": "/Users/alexandremonjol/Developer/work/lago/api",
+};
+
+const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+// A repo's name from its git folder: the folder holding .git, or a bare repo's own name.
+const repoName = (common) => {
+  if (common.endsWith("/.git")) return base(common.slice(0, -5));
+  const own = base(common);
+  return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
+};
+
+async function git(cwd, args, timeout) {
+  const r = await exec("git", args, { cwd, ...(timeout === undefined ? {} : { timeout }) });
+  return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr || r.stdout || "").trim() };
+}
+
+async function gitOrThrow(cwd, args, timeout) {
+  const r = await git(cwd, args, timeout);
+  if (!r.ok) throw new Error(r.err || `git ${args[0]} failed`);
+  return r.out;
+}
+
+// Runs a herdr-app command; its stdout is JSON ({error} and exit 1 on failure).
+async function doCmd(name, args) {
+  const r = await exec("herdr-app", ["do", name, ...args]);
+  let parsed = null;
+  try { parsed = JSON.parse(r.stdout); } catch {}
+  if (r.code !== 0 || parsed?.error) throw new Error(parsed?.error || r.stderr?.trim() || `${name} failed`);
+  return parsed ?? {};
+}
+
+const workArgs = (work) => [
+  ...(work?.argv ? ["--argv", JSON.stringify(work.argv)] : []),
+  ...(work?.task ? ["--task", work.task] : []),
+];
+
+export async function repoOf(folder) {
+  const r = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!r.ok || !r.out) return null;
+  const common = r.out;
+  const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
+  return { main, name: repoName(common), common };
+}
+
+// Not cached here: module scope is shared across copies and reloads. Callers cache.
+export async function isFront(folder) {
+  const r = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return r.ok && r.out === `${FRONT_MAIN}/.git`;
+}
+
+export async function createWorktree(repo, branch, { track = false } = {}) {
+  const path = worktreePath(home(), repo.name, branch);
+  if (track) {
+    await git(repo.main, ["fetch", "origin", branch], 60000);
+    const local = await git(repo.main, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+    if (local.ok) await gitOrThrow(repo.main, ["worktree", "add", path, branch]);
+    else await gitOrThrow(repo.main, ["worktree", "add", "--track", "-b", branch, path, `origin/${branch}`]);
+  } else {
+    await git(repo.main, ["fetch", "origin", "main"], 60000);
+    const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
+    await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"]);
+  }
+  return path;
+}
+
+// A space's place: its first terminal's live folder, else where it was made.
+function place(s, all) {
+  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
+  return all.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || null;
+}
+
+export async function openSpace(path, { fresh = false, work = {} } = {}) {
+  const paneList = panes();
+  const existing = spaces().find((s) => {
+    const at = place(s, paneList)?.replace(/\/+$/, "");
+    return at && (at === path || at.startsWith(`${path}/`));
+  });
+  if (existing) {
+    await doCmd("space.select", ["--id", existing.id]);
+    if (work?.argv) await doCmd("tab.new", ["--space", existing.id, "--folder", path, ...workArgs(work)]);
+    return;
+  }
+  if (fresh && (await isFront(path))) {
+    const made = await doCmd("space.new", ["--folder", path]);
+    await doCmd("tab.rename", ["--id", made.tab, "--name", "install"]);
+    // hc send pastes the text, then presses Enter itself.
+    const sent = await hc(["send", made.terminal, "pnpm install && exit"]);
+    if (sent.code !== 0) throw new Error(sent.stderr?.trim() || "could not start pnpm install");
+    await doCmd("tab.new", ["--space", made.space, "--folder", path, ...workArgs(work)]);
+    return;
+  }
+  await doCmd("space.new", ["--folder", path, ...workArgs(work)]);
+}
+
+export async function newWorktree(folder) {
+  const repo = folder ? await repoOf(folder) : null;
+  if (!repo) {
+    run("space.new");
+    return;
+  }
+  const path = await createWorktree(repo, autoName());
+  await openSpace(path, { fresh: true, work: {} });
+}
+
+export async function openPr(url, work = {}) {
+  const ref = prRef(url);
+  if (!ref) throw new Error("Not a GitHub pull request URL");
+  const local = LOCAL_REPOS[`${ref.owner}/${ref.repo}`];
+  if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
+  const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
+  if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
+  const info = JSON.parse(gh.stdout);
+  if (info.isCrossRepository) throw new Error("PR from a fork: not supported");
+  const repo = await repoOf(local);
+  if (!repo) throw new Error(`Not a git repository: ${local}`);
+  const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
+  const found = findCheckout(list, info.headRefName);
+  const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
+  const prev = shared("lago.prLinks") ?? {};
+  setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
+  await openSpace(path, { fresh: !found, work });
+}
