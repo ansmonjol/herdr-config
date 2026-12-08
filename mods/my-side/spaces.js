@@ -1,11 +1,14 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
-// grouped by machine when more than one is known. After a space's name, the repo
-// its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
-// switch, right-click for its menu, drag to reorder.
+// grouped by machine when more than one is known. Each space is a two-line card: branch
+// and diff vs origin/main, then agent status, ahead/behind and uncommitted files. Click to
+// switch, right-click for its menu, drag to reorder, hover to settle (archive). Archived
+// spaces are listed last: click to restore, Clean deletes their worktree folders.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { spaces, machines, panes, agents, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, nextCommand, notify } from "herdr";
+import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf } from "./lago.js";
+import { archive, archived, clean, herdrWorktrees, isFrontWorktree, record, restore, stopContainer } from "./archive.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -31,9 +34,6 @@ function spaceLocations(sp, ps) {
   return { spaceByTab, locations };
 }
 const RAIL_CELL = 32;
-// A space's name and its git tail never shrink below this, so a short one ("api")
-// stays readable instead of turning into an ellipsis next to a long branch.
-const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
@@ -46,14 +46,14 @@ const repoName = (common) => {
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// Places looked at together (two git runs each). All at once, a few hundred spaces
+// Places looked at together (two git runs, then four, each). All at once, a few hundred spaces
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
 
-// Both runs, finished: a place isn't done while one of its runs still holds a slot.
-async function both(a, b) {
-  const done = await Promise.allSettled([a, b]);
+// All runs, finished: a place isn't done while one of its runs still holds a slot.
+async function both(...runs) {
+  const done = await Promise.allSettled(runs);
   const failed = done.find((d) => d.status === "rejected");
   if (failed) throw failed.reason;
   return done.map((d) => d.value);
@@ -129,7 +129,13 @@ export class SpaceList {
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.hovered = null; // the card under the pointer: it shows the settle button
+    this.known = new Map(); // local space -> its last card info, to archive a worktree space that goes
+    this.settling = new Set(); // spaces a settle is closing: archived already
+    this.localReady = false; // this computer's layout was readable at the last look
+    try { this.archOpen = JSON.parse(localStorage.getItem("lago.archived.open") ?? "false") === true; } catch { this.archOpen = false; }
     if (checking()) return;
+    this.listen(cx);
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
@@ -145,8 +151,93 @@ export class SpaceList {
     const sp = spaces(), ms = machines();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes(), ms);
+    this.trackGone(sp, ms, cx);
     if (due.size) this.refreshGit(due, cx);
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
+  }
+
+  // The confirm dialog can only run a command: it runs `my-side.settle` (the space
+  // waits in shared "my-side.settle") or `my-side.clean`.
+  listen(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "settle") {
+          const req = shared("my-side.settle");
+          if (!req) continue;
+          setShared("my-side.settle", null);
+          if (Date.now() - (req.at ?? 0) < 600000) this.settleNow(req.id, cx);
+        } else if (c === "clean") {
+          cx.spawn(async () => {
+            try {
+              const { removed, failed } = await clean();
+              notify({ title: failed ? "Clean: some folders stayed" : "Clean done", body: `${removed} worktree folder${removed === 1 ? "" : "s"} deleted${failed ? `, ${failed} failed (still listed)` : ""}. Branches stay.`, level: failed ? "warning" : "success" });
+            } catch (e) {
+              notify({ title: "Clean failed", body: String(e?.message ?? e), level: "error" });
+            }
+          });
+        }
+        cx.notify();
+      }
+    });
+  }
+
+  // A remembered local worktree space that is gone (cmd-w on its last tab, space close)
+  // and was not settled: archived, its front container stopped. Only while this
+  // computer's layout reads "ready" both times, so a reload never looks like closes.
+  trackGone(sp, ms, cx) {
+    const ready = ms.find((m) => (m.name ?? null) === null)?.layout === "ready";
+    if (ready && this.localReady) {
+      const ids = new Set(sp.map((s) => s.id));
+      for (const e of vanished(this.known, ids, this.settling)) {
+        const front = this.known.get(e.id)?.front;
+        record(e);
+        if (front) cx.spawn(async () => { await stopContainer(e.folder); });
+      }
+      for (const id of [...this.known.keys()]) if (!ids.has(id)) this.known.delete(id);
+      for (const id of [...this.settling]) if (!ids.has(id)) this.settling.delete(id);
+    }
+    this.localReady = ready;
+    if (!ready) return;
+    const colors = shared("space.colors") ?? {};
+    for (const s of sp) {
+      const g = s.machine ? null : this.git[this.at[s.id]];
+      if (!g) continue;
+      this.known.set(s.id, { name: s.name, folder: g.top || s.folder, branch: g.branch, linked: g.linked, repoMain: g.repoMain, dirty: g.dirty, color: colors[s.id], front: isFrontWorktree(g) });
+    }
+  }
+
+  // Settle button: asks first while an agent works or waits on you there.
+  settle(w, cx) {
+    const live = w.status === "working" || w.status === "blocked"
+      || agents().some((a) => a.space === w.id && (a.status === "working" || a.status === "blocked"));
+    if (!live) { this.settleNow(w.id, cx); return; }
+    setShared("my-side.settle", { id: w.id, at: Date.now() });
+    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 168, props: {
+      title: "Settle space?",
+      detail: `An agent is still running in ${w.name}. Archive it anyway? Its terminals will end.`,
+      command: { name: "my-side.settle" },
+    } });
+  }
+
+  settleNow(id, cx) {
+    const s = spaces().find((x) => x.id === id);
+    if (!s) return;
+    const g = s.machine ? null : this.git[this.at[id]] ?? null;
+    this.settling.add(id);
+    if (this.hovered === id) this.hovered = null;
+    cx.spawn(async () => {
+      try { await archive(s, g); } catch (e) { notify({ title: "Settle failed", body: String(e?.message ?? e), level: "error" }); }
+    });
+  }
+
+  askClean() {
+    const { deletable, dirtyCount } = cleanSummary(archived(), herdrWorktrees());
+    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 168, props: {
+      title: "Clean archived worktrees?",
+      detail: `Delete ${deletable.length} worktree folders from disk? Branches stay. ${dirtyCount} have uncommitted changes.`,
+      command: { name: "my-side.clean" },
+    } });
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -311,13 +402,20 @@ export class SpaceList {
       }
       // The repo's own .git folder names it; a worktree's top differs from it.
       const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
-      const [branch, counts] = await both(
+      // Card corners: diff vs origin/main (committed work) and uncommitted files.
+      // --no-optional-locks: status must not rewrite the index, which the repo
+      // watch would take as a change and check again.
+      const [branch, counts, diff, status] = await both(
         exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
         exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
+        exec("git", ["diff", "--shortstat", "origin/main...HEAD"], { cwd, on }),
+        exec("git", ["--no-optional-locks", "status", "--porcelain"], { cwd, on }),
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git`,
+        on, top, common: repo, repoMain: repoMainOf(repo),
+        diff: parseShortstat(diff.code === 0 ? diff.stdout : ""), dirty: status.code === 0 ? countLines(status.stdout) : 0 };
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -494,45 +592,33 @@ export class SpaceList {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
-  // branch goes when the name already says it (a worktree is named after its branch),
-  // and master/main go: nearly every space is on one. When the row is full, it
-  // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
-    const raw = g.branch ?? "detached";
-    const fullName = name.toLowerCase();
-    const emoji = EMOJI.exec(name)?.[0];
-    const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
-    const same = (a) => {
-      const text = a.toLowerCase();
-      return text === fullName || text === label;
-    };
-    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
-    return h_flex()
-      .flex_auto()
-      .min_w(where ? SIDE_MIN : 0)
-      .gap(5)
-      .justify_end()
-      .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
-      .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
-      .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
-  }
-
+  // A two-line card, four corners:
+  //   mark  branch (a main checkout: its name)          +ins -del
+  //         status dot, status, program           up/down, n dirty
+  // Corners with nothing to say stay empty. Hover shows the settle button.
   row({ w, i, g, tree }, t, fill, fromIndex, sp) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
+    const name = emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name;
+    const title = g?.linked && g.branch ? g.branch : name;
+    const where = g ? [g.name, g.branch].filter(Boolean).join(" · ") : (w.folder || w.name);
+    const label = statusLabel(w.status);
+    const tone = t[label.tone] ?? t.dim;
+    const program = this.programs?.get(w.id);
+    const diff = g?.diff ?? { ins: 0, del: 0 };
+    const sync = Boolean(g && (g.ahead > 0 || g.behind > 0));
+    const dirty = g?.dirty ?? 0;
+    // The second line starts under the first one's text: indent, mark, gap.
+    const lead = tree ? 22 + 13 + 9 : (letters ? 18 : 15) + 9;
+    const hovered = this.hovered === w.id && this.pressed === null;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(tree ? 28 : 30)
+      .h(46)
       .flex_none()
+      .gap(3)
       .justify_center()
       .rounded(7)
       .when(on, (el) => el.bg(t.selected))
@@ -543,6 +629,12 @@ export class SpaceList {
           .when(fromIndex < i, line => line.bottom(0))
           .when(fromIndex > i, line => line.top(0)),
       ))
+      .on_hover((h, cx) => {
+        if (h) this.hovered = w.id;
+        else if (this.hovered === w.id) this.hovered = null;
+        else return;
+        cx.notify();
+      })
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
@@ -576,9 +668,32 @@ export class SpaceList {
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
-      );
+          .child(div().id(`space-title-${w.id}`).flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted).tooltip(where).child(title))
+          .when(diff.ins > 0 || diff.del > 0, el => el.child(h_flex().flex_none().gap(4).text_size(11.5)
+            .when(diff.ins > 0, el => el.child(div().text_color(t.ansi2).child(`+${diff.ins}`)))
+            .when(diff.del > 0, el => el.child(div().text_color(t.ansi1).child(`-${diff.del}`))))),
+      )
+      .child(
+        h_flex()
+          .pl(lead)
+          .gap(5)
+          .items_center()
+          .text_size(11.5)
+          .text_color(t.dim)
+          .child(div().size(6).rounded(3).flex_none().bg(tone))
+          .child(div().flex_none().text_color(tone).child(label.text))
+          .child(div().flex_1().min_w(0).truncate().child(program ? `· ${program}` : ""))
+          .when(sync, el => el.child(div().flex_none().child(`↑${g.ahead} ↓${g.behind}`)))
+          .when(sync && dirty > 0, el => el.child(div().flex_none().child("·")))
+          .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`))),
+      )
+      .when(hovered, el => el.child(h_flex().id(`space-settle-${w.id}`).absolute().right(6).top(11).size(24)
+        .items_center().justify_center().rounded(6).border_1().border_color(t.border).bg(on ? t.selected : t.raised)
+        .text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground).bg(t.hover))
+        .tooltip("Settle (archive)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.settle(w, cx); })
+        .child(svg("mods/workspace-chrome/archive.svg").size(14).flex_none())));
   }
 
   compact({ w }, t, fill) {
@@ -628,6 +743,41 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    return this.grouped(t, collapsed, sp, ms, colors);
+    // Each space's first agent, for its card ("Claude Code").
+    this.programs = new Map();
+    if (!collapsed) for (const a of agents()) if (!this.programs.has(a.space)) this.programs.set(a.space, a.program?.name);
+    const list = this.grouped(t, collapsed, sp, ms, colors);
+    return collapsed ? list : [...list, ...this.archivedRows(t)];
+  }
+
+  // "Archived N" (folded by default), Clean on its right; rows: branch and when, click restores.
+  archivedRows(t) {
+    const list = archived();
+    if (!list.length) return [];
+    const open = this.archOpen;
+    const head = h_flex().id("archived-head").h(26).mt(8).flex_none().px(8).gap(7).items_center().rounded(7)
+      .border_t(1).border_color(t.border)
+      .text_size(11).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        this.archOpen = !open;
+        this.save("lago.archived.open", this.archOpen);
+        cx.notify();
+      })
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
+      .child(div().flex_1().child(`Archived ${list.length}`))
+      .child(div().id("archived-clean").flex_none().px(5).rounded(4).text_color(t.muted)
+        .hover(s => s.bg(t.raised).text_color(t.foreground)).tooltip("Delete archived worktree folders (branches stay)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.askClean(); })
+        .child("Clean"));
+    if (!open) return [head];
+    const now = Date.now();
+    return [head, ...[...list].reverse().map((e, n) => h_flex().id(`archived-${n}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7)
+      .text_size(12).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(`Restore ${e.folder}`)
+      .on_click(() => restore(e))
+      .child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim))
+      .child(div().flex_1().min_w(0).truncate().child(e.branch || e.name || e.folder))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(e.at, now))))];
   }
 }

@@ -1,0 +1,65 @@
+// Pure helpers for the Lago space cards, settle and the archived list. No imports:
+// tested with `node --test` from ~/.config/herdr-app.
+
+export const FRONT_MAIN = "/Users/alexandremonjol/Developer/work/lago/front";
+
+// `git diff --shortstat` output: " 3 files changed, 142 insertions(+), 38 deletions(-)".
+export function parseShortstat(out) {
+  const text = String(out ?? "");
+  const num = (re) => Number(re.exec(text)?.[1] ?? 0);
+  return { files: num(/(\d+) files? changed/), ins: num(/(\d+) insertions?\(\+\)/), del: num(/(\d+) deletions?\(-\)/) };
+}
+
+// Non-empty lines (`git status --porcelain`: one per changed file).
+export const countLines = (out) => String(out ?? "").split("\n").filter((l) => l.trim()).length;
+
+// `path` strictly inside `dir`.
+export function isUnder(path, dir) {
+  if (!path || !dir) return false;
+  const d = dir.replace(/\/+$/, "");
+  return path.startsWith(`${d}/`) && path.length > d.length + 1;
+}
+
+const LABELS = { working: "working", blocked: "needs you", done: "done", idle: "idle" };
+// Card status text, and the theme key that colors it.
+export function statusLabel(status) {
+  return LABELS[status] ? { text: LABELS[status], tone: status } : { text: "no agent", tone: "dim" };
+}
+
+// Where `git worktree` runs from: the folder holding .git, or a bare repo itself.
+export const repoMainOf = (common) => (common.endsWith("/.git") ? common.slice(0, -5) : common);
+
+// What Clean does: linked worktrees under Herdr's worktree folder are deleted;
+// everything else (T3 Code's, Conductor's, main checkouts) is only dropped from the list.
+export function cleanSummary(archived, herdrWorktreesDir) {
+  const deletable = [], listOnly = [];
+  for (const e of archived ?? []) (e.linked && isUnder(e.folder, herdrWorktreesDir) ? deletable : listOnly).push(e);
+  return { deletable, listOnly, dirtyCount: deletable.filter((e) => e.dirty > 0).length };
+}
+
+// "now", "5m", "2h", "3d".
+export function ago(ms, now) {
+  const s = Math.max(0, (now - ms) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+// An archive record.
+export const entryOf = (id, k, at) => ({ id, name: k.name, folder: k.folder, branch: k.branch, repoMain: k.repoMain, linked: k.linked, dirty: k.dirty ?? 0, color: k.color, at });
+
+// Remembered linked worktree spaces (id -> last known card info) that are gone now,
+// except those a settle is closing. Main checkouts never auto-archive.
+export function vanished(prevMap, currentIds, settling, now = Date.now()) {
+  const ids = currentIds instanceof Set ? currentIds : new Set(currentIds);
+  const out = [];
+  for (const [id, k] of prevMap) {
+    if (ids.has(id) || settling?.has(id) || !k.linked || !k.folder) continue;
+    out.push(entryOf(id, k, now));
+  }
+  return out;
+}
+
+// The archived list with `entry` last, replacing an older entry of the same folder.
+export const addEntry = (list, entry) => [...(list ?? []).filter((e) => e.folder !== entry.folder), entry];
