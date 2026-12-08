@@ -60,9 +60,9 @@ export function startPending(label) {
   let mine = { label, at: Date.now() };
   setShared("lago.pending", mine);
   return {
-    update(next) {
+    update(next, extra = {}) {
       if (shared("lago.pending")?.at !== mine.at) return;
-      mine = { label: next, at: mine.at };
+      mine = { ...extra, label: next, at: mine.at };
       setShared("lago.pending", mine);
     },
     done() {
@@ -138,6 +138,8 @@ export async function newWorktree(folder) {
       run("space.new");
       return;
     }
+    // my-side draws a placeholder card for `ghost` under the repo until the space is listed.
+    p.update(`Creating ${name}`, { ghost: { branch: name, repoMain: repo.main, path: worktreePath(home(), repo.name, name) } });
     notify({ title: `Creating ${name}...`, level: "info", timeout: 4000 });
     const path = await createWorktree(repo, name);
     const front = await isFront(path);

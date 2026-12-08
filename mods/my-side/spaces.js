@@ -162,7 +162,63 @@ export class SpaceList {
     const due = this.due(now, sp, panes(), ms);
     this.trackGone(sp, ms, cx);
     if (due.size) this.refreshGit(due, cx);
-    if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
+    const ghostChanged = this.trackGhost(now);
+    if (ghostChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
+  }
+
+  // cmd-n's worktree before its space exists: lago-bar puts { branch, repoMain, path } in
+  // shared "lago.pending".ghost. The card stays until the space's own card is listed
+  // (grouped() drops it), or 3 s after the flow ends without one (it failed).
+  trackGhost(now) {
+    const next = shared("lago.pending")?.ghost ?? null;
+    const was = this.ghost;
+    if (next?.path) {
+      // Not again once its real card took over (this.ghostDone, set by withGhost).
+      if (next.path !== this.ghostDone && (was?.path !== next.path || !was.live)) this.ghost = { ...next, live: true };
+    } else if (was?.live) {
+      this.ghost = { ...was, live: false, until: now + 3000 };
+    } else if (was && now > was.until) {
+      this.ghost = null;
+    }
+    return this.ghost !== was;
+  }
+
+  // Puts the ghost card after its repo's cards (local), or last among local ones.
+  withGhost(rows) {
+    const g = this.ghost;
+    if (!g) return rows;
+    const here = (p) => p && p.replace(/\/+$/, "") === g.path;
+    if (rows.some((r) => here(r.g?.top) || here(r.w.folder))) {
+      this.ghostDone = g.path;
+      this.ghost = null;
+      return rows;
+    }
+    const local = (r) => (r.w.machine ?? null) === null;
+    // Nested (indented) only when the repo's main checkout is listed, like real worktree cards.
+    const tree = rows.some((r) => local(r) && r.g && !r.g.linked && r.g.repoMain === g.repoMain);
+    let at = -1;
+    rows.forEach((r, i) => {
+      if (!local(r)) return;
+      if (!tree || r.g?.repoMain === g.repoMain) at = i;
+    });
+    const ghost = { ghost: g, tree, w: { id: "ghost", active: false, machine: null } };
+    return [...rows.slice(0, at + 1), ghost, ...rows.slice(at + 1)];
+  }
+
+  ghostRow(g, tree, t, collapsed) {
+    if (collapsed) {
+      return railCell(h_flex().id("space-ghost").w(RAIL_CELL).h(26).rounded(6).justify_center().items_center()
+        .text_color(t.dim).tooltip(`Creating ${g.branch}`).child("…"));
+    }
+    return v_flex().id("space-ghost").px(8).h(46).flex_none().gap(3).justify_center().rounded(7).opacity(0.7)
+      .tooltip(g.path)
+      .child(h_flex().gap(9).items_center()
+        .when(tree, (el) => el.pl(22))
+        .child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(g.branch)))
+      .child(h_flex().pl(tree ? 22 + 13 + 9 : 15 + 9).gap(5).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().size(6).rounded(3).flex_none().bg(t.dim))
+        .child(div().flex_none().child("Creating worktree…")));
   }
 
   // The confirm dialog can only run a command: it runs `my-side.settle` (the space
@@ -578,9 +634,10 @@ export class SpaceList {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed, sp, ms, colors) {
-    const rows = this.ordered(sp, ms);
+    const rows = this.withGhost(this.ordered(sp, ms));
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
+      if (r.ghost) return this.ghostRow(r.ghost, r.tree, t, collapsed);
       const fill = markFill(t, colors[r.w.id]);
       return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
     };
