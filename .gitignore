@@ -1,0 +1,22 @@
+# Allow-list: ignore everything, then un-ignore what is ours.
+*
+!.gitignore
+!README.md
+!AGENTS.local.md
+!keys.json
+!settings.json
+!layouts/
+!layouts/my-main.json
+!mods/
+!mods/my-side/
+!mods/my-side/**
+!mods/lago-bar/
+!mods/lago-bar/**
+!themes/
+!themes/gruvbox-dark-hard.json
+!docs/
+!docs/**
+!tests/
+!tests/**
+mods/*/gpui-kit.d.ts
+mods/*/jsconfig.json
