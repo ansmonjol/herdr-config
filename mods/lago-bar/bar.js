@@ -1,7 +1,7 @@
 // The default part: the bar. Also runs the key commands (new_worktree, open_worktree).
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, layout, run } from "herdr";
+import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, setShared, layout, run } from "herdr";
 import { newWorktree, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
@@ -43,6 +43,8 @@ export default class Bar {
     this.running = new Set();
     this.pr = { key: null, at: 0, prs: [], loading: false };
     if (checking()) return;
+    // No flow survives a reload, so a pending value at init is stale.
+    try { if (shared("lago.pending")) setShared("lago.pending", null); } catch {}
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -175,7 +177,8 @@ export default class Bar {
       this.plainButton(t, "lago-vscode", "vscode", "Open in VS Code", !folder, () => openVsCode(folder).catch((e) => fail("VS Code failed", e))),
       this.plainButton(t, "lago-pr", "pr", prTip, prs.length === 0, (_e, cx) => this.clickPr(prs, cx)),
     ];
-    const pending = shared("lago.pending");
+    const p = shared("lago.pending");
+    const pending = p && Date.now() - (p.at ?? 0) <= 180000 ? p : null;
     const items = this.front.front ? 1 + T3.length + tail.length : tail.length;
     let w = PAD_R + SLACK + items * BTN + (this.front.front ? REVIEW_W - BTN : 0) + (items - 1) * GAP;
     if (pending) { bar = bar.child(this.pendingPill(t, pending)); w += pillWidth(pending.label) + 4 + GAP; }
