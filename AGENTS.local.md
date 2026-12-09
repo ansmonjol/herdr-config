@@ -36,6 +36,9 @@ telemetry/, layouts/.state/.
   the Files/Changes buttons (always labelled; window captions too on Windows/Linux), and it
   alone remembers the shown panel per space (localStorage "panels", keyed by mod+props) and
   restores it on space switch; it resizes block `tabs-panels` to fit. No part: shipped row.
+- `mods/my-changes/`: clone of `changes` (layout block `changes` uses it). Only change: diff rows
+  use bright ANSI green/red (ansi10/ansi9) at ~22% tint, a 3px solid marker on the left and
+  tinted line numbers, because the shipped 9% olive/red tint is invisible on gruvbox.
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
   name, new git worktree plus space), open_worktree (dialog: checkout or PR URL), review
   (cmd-r, same as the "Start a review" button: paste a PR URL, opens a space and asks claude

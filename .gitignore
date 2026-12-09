@@ -14,6 +14,8 @@
 !mods/lago-bar/**
 !mods/my-tabs/
 !mods/my-tabs/**
+!mods/my-changes/
+!mods/my-changes/**
 !themes/
 !themes/gruvbox-dark-hard.json
 !docs/
