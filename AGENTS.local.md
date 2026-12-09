@@ -23,7 +23,7 @@ telemetry/, layouts/.state/.
 - `settings.json`: layout `my-main` options (pane gaps off), dark appearance.
 - `themes/gruvbox-dark-hard.json`: the active theme.
 - `mods/my-side/`: clone of `sheet-side` (place none, used by the layout). Spaces list as
-  two-line cards (branch and diff vs origin/main, agent status, ahead/behind, dirty files),
+  two-line cards (title: branch, or "name - branch" once renamed; diff vs origin/main, agent status, ahead/behind, dirty files),
   worktrees grouped under their checkout. Hover to settle (archive), click an archived
   space to restore. The Archived section is pinned at the bottom of the spaces block (just
   above Agents), outside the scrolling list; open, it scrolls on its own past ~6 rows. A worktree space closed another way is auto-archived. Clean removes

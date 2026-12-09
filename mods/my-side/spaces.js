@@ -769,8 +769,10 @@ export class SpaceList {
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
     const name = emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name;
-    const title = g?.linked && g.branch ? g.branch : name;
-    const where = g ? [g.name, g.branch].filter(Boolean).join(" · ") : (w.folder || w.name);
+    // A renamed space shows "name - branch"; otherwise a worktree shows its branch.
+    const branch = g?.branch && g.branch !== name ? g.branch : null;
+    const title = w.named ? [name, branch].filter(Boolean).join(" - ") : g?.linked && g.branch ? g.branch : name;
+    const where = g ? [w.named ? name : null, g.name, g.branch].filter(Boolean).join(" · ") : (w.folder || w.name);
     const label = statusLabel(w.status);
     const tone = t[label.tone] ?? t.dim;
     const program = this.programs?.get(w.id);
