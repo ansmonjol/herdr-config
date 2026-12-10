@@ -40,12 +40,31 @@ const workArgs = (work) => [
   ...(work?.task ? ["--task", work.task] : []),
 ];
 
+// The main checkout, never a git dir. A submodule's common dir is <super>/.git/modules/<name>:
+// asking git for the top level from there follows its core.worktree to the real checkout.
+// Running worktree commands (or taking `git worktree list`'s first path) from the git dir is
+// what checked lago-api out *inside* .git/modules/api on 2026-12-09.
 export async function repoOf(folder) {
   const r = await git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   if (!r.ok || !r.out) return null;
   const common = r.out;
-  const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
+  const top = await git(common, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+  const main = top.ok && top.out ? top.out : common.endsWith("/.git") ? common.slice(0, -5) : common;
   return { main, name: repoName(common), common };
+}
+
+// `git worktree list`, with the main entry at the real checkout (a submodule lists its git dir).
+export async function worktreesOf(repo) {
+  return parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]))
+    .map((w) => (w.main ? { ...w, path: repo.main } : w));
+}
+
+// A new worktree must resolve to itself. If git says its top level is elsewhere (a shared
+// relative core.worktree, see repoOf), any checkout or pull there writes into that place.
+async function assertOwnTop(path) {
+  const top = await git(path, ["rev-parse", "--path-format=absolute", "--show-toplevel"]);
+  if (top.ok && top.out === path) return;
+  throw new Error(`Worktree ${path} resolves to ${top.out || "nothing"}: core.worktree is shared. Not pulling or installing there. Fix: move core.worktree into the main checkout's config.worktree.`);
 }
 
 // Not cached here: module scope is shared across copies and reloads. Callers cache.
@@ -90,6 +109,7 @@ export async function createWorktree(repo, branch, { track = false } = {}) {
     const remote = await git(repo.main, ["rev-parse", "--verify", "--quiet", "origin/main"]);
     await gitOrThrow(repo.main, ["worktree", "add", "-b", branch, path, remote.ok ? "origin/main" : "main"], 180000);
   }
+  await assertOwnTop(path);
   return path;
 }
 
@@ -170,7 +190,7 @@ export async function openPr(url, work = {}) {
     if (info.isCrossRepository) throw new Error("PR from a fork: not supported");
     const repo = await repoOf(local);
     if (!repo) throw new Error(`Not a git repository: ${local}`);
-    const list = parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]));
+    const list = await worktreesOf(repo);
     const found = findCheckout(list, info.headRefName);
     const label = found ? `Opening PR #${ref.number}` : `Checking out ${info.headRefName}`;
     p.update(label, { ghost: { ...ghost, branch: info.headRefName, repoMain: repo.main,

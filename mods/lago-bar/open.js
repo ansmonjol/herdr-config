@@ -1,9 +1,9 @@
 // The "open" part: a dialog to open a checkout of the current repo, or a PR by URL.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { props, closeOverlay, theme, exec, home, setShared } from "herdr";
-import { prRef, parseWorktrees } from "./lib.js";
-import { repoOf } from "./flows.js";
+import { props, closeOverlay, theme, home, setShared } from "herdr";
+import { prRef } from "./lib.js";
+import { repoOf, worktreesOf } from "./flows.js";
 
 const tilde = (path) => {
   const h = home().replace(/\/+$/, "");
@@ -31,9 +31,7 @@ export default class OpenDialog {
         const folder = props()?.folder;
         const repo = folder ? await repoOf(folder) : null;
         if (repo) {
-          const r = await exec("git", ["worktree", "list", "--porcelain"], { cwd: repo.main });
-          if (r.code !== 0) throw new Error((r.stderr || r.stdout || "git worktree list failed").trim());
-          const all = parseWorktrees(r.stdout);
+          const all = await worktreesOf(repo);
           this.list = all.filter((c) => c.main).concat(all.filter((c) => !c.main));
         }
         this.repo = repo;
