@@ -51,6 +51,8 @@ const FALLBACK = 60000;
 // run out of the app's open files (256 when started from the Dock on macOS) or
 // past a machine core's 16 running execs, and those spaces wait for FALLBACK.
 const AT_ONCE = 6;
+// Lago's two repos: a worktree in one points at the same branch's worktree in the other.
+const TWIN = { api: "front", front: "api" };
 // Where each space's git mark (see `last`) is kept across reloads.
 const MARKS = "lago.space.git";
 
@@ -112,6 +114,8 @@ export class SpaceList {
     this.git = {}; // location key -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // location key -> when it was last looked at
     this.unsure = new Set(); // locations git couldn't answer for (a machine away)
+    this.health = new Map(); // [on, common dir] -> { at, main, trap } (see repoHealth)
+    this.pairs = new Map(); // "repo name\nbranch" -> { w, g }: finds a worktree's api/front twin
     this.pending = new Set(); // locations to look at next
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
@@ -498,6 +502,23 @@ export class SpaceList {
     });
   }
 
+  // A repo's main checkout and whether its shared config holds core.worktree. A submodule's
+  // core.worktree is relative to its git dir; in the shared config every linked worktree
+  // inherits it, resolved from <common>/worktrees/<name>, which lands inside the git dir.
+  // It belongs in the main checkout's config.worktree. Looked at once a minute per repo.
+  async repoHealth(repo, on) {
+    const key = JSON.stringify([on, repo]);
+    const was = this.health.get(key);
+    if (was && Date.now() - was.at < 60000) return was;
+    const [top, shared] = await both(
+      exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd: repo, on }),
+      exec("git", ["config", "--file", `${repo}/config`, "--get", "core.worktree"], { cwd: repo, on }),
+    );
+    const h = { at: Date.now(), main: top.code === 0 ? top.stdout.trim() || null : null, trap: shared.code === 0 && shared.stdout.trim() !== "" };
+    this.health.set(key, h);
+    return h;
+  }
+
   // One place's git: branch, ahead/behind, its repo.
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
@@ -527,6 +548,10 @@ export class SpaceList {
       // yet it is a main checkout: comparing git dir to common dir tells them apart.
       const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
       const linked = dir.stdout.replace(/\n$/, "") !== repo;
+      // A work tree inside a git dir means checkouts here write into git's own files
+      // (what broke lago-api's .git/modules/api on 2026-12-09).
+      const inGitDir = top === repo || top.includes("/.git/") || top.endsWith("/.git");
+      const health = await this.repoHealth(repo, on).catch(() => null);
       // Refs first, shown at once: what nests the card must not wait for `git status`.
       const [branch, counts] = await both(
         exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
@@ -538,7 +563,8 @@ export class SpaceList {
       const was = this.git[key];
       this.git[key] = { diff: was?.diff ?? { files: 0, ins: 0, del: 0 }, dirty: was?.dirty ?? 0,
         name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked,
-        on, top, common: repo, repoMain: repoMainOf(repo) };
+        on, top, common: repo, repoMain: health?.main || repoMainOf(repo),
+        inGitDir, trap: Boolean(health?.trap) };
       this.unsure.delete(key);
       cx.notify();
       // Card corners: diff vs origin/main (committed work) and uncommitted files, for
@@ -610,6 +636,9 @@ export class SpaceList {
       return { w, i, g };
     });
     this.keepMarks(sp, ms);
+    // Worktrees by repo name and branch: an api card finds the front card of the same branch.
+    this.pairs = new Map(list.filter((r) => r.g?.linked && r.g.branch && !r.w.machine)
+      .map((r) => [`${r.g.name}\n${r.g.branch}`, r]));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
     const worktrees = new Map();
@@ -784,6 +813,19 @@ export class SpaceList {
     const lead = tree ? 22 + 13 + 9 : (letters ? 18 : 15) + 9;
     const hovered = this.hovered === w.id && this.pressed === null;
     const containers = w.machine ? [] : this.containersAt(g?.top);
+    // The same branch's worktree in the other Lago repo (api <-> front), when it has a space.
+    const twinRepo = g?.linked && g.branch ? TWIN[g.name] : null;
+    const twin = twinRepo ? this.pairs.get(`${twinRepo}\n${g.branch}`) : null;
+    const twinTip = twin ? [`${twinRepo}: ${twin.g.branch}`, statusLabel(twin.w.status).text,
+      twin.g.ahead || twin.g.behind ? `↑${twin.g.ahead} ↓${twin.g.behind}` : null,
+      twin.g.dirty ? `${twin.g.dirty} dirty` : null].filter(Boolean).join(" · ") + ". Click to open." : "";
+    const twinTone = twin && twin.w.status && twin.w.status !== "idle" ? t[twin.w.status] ?? t.dim : t.dim;
+    // Git health: red when this work tree is inside a git dir, yellow when the repo is set up
+    // so new worktrees would be (core.worktree in the shared config). Click copies the fix.
+    const fix = g?.trap && g.repoMain ? `git -C '${g.repoMain}' config --worktree core.worktree '${g.repoMain}' && git config --file '${g.common}/config' --unset core.worktree` : null;
+    const danger = g?.inGitDir ? { color: t.ansi1, text: "gitdir!", tip: `This worktree resolves to ${g.top}, inside a git dir: a pull or checkout here writes into git's own files. Don't run git here.${fix ? " Click to copy the fix." : ""}` }
+      : g?.trap ? { color: t.ansi3, text: "⚠ core.worktree", tip: `${g.name}: core.worktree is in the shared config, so new worktrees resolve into the git dir. Click to copy the fix.` }
+      : null;
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -858,6 +900,24 @@ export class SpaceList {
           .when(sync, el => el.child(div().flex_none().child(`↑${g.ahead} ↓${g.behind}`)))
           .when(sync && dirty > 0, el => el.child(div().flex_none().child("·")))
           .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`)))
+          .when(Boolean(twin), el => el.child(h_flex().id(`space-twin-${w.id}`).flex_none().gap(3).items_center()
+            .px(4).rounded(4).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.raised).text_color(t.foreground))
+            .tooltip(twinTip)
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); run("space.select", { id: twin.w.id }); })
+            .child(div().size(5).rounded(3).flex_none().bg(twinTone))
+            .child(`⇄ ${twinRepo}`)))
+          .when(Boolean(danger), el => el.child(div().id(`space-health-${w.id}`).flex_none().px(4).rounded(4)
+            .text_color(danger.color).font_semibold().cursor_pointer().hover(s => s.bg(t.raised))
+            .tooltip(danger.tip)
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              if (!fix) return;
+              cx.write_to_clipboard(fix);
+              notify({ title: "Fix copied", body: "Run it in a terminal, then check the cards.", level: "info", timeout: 4000 });
+            })
+            .child(danger.text)))
           .when(containers.length > 0, el => el.child(h_flex().id(`space-docker-${w.id}`).flex_none().items_center()
             .tooltip(`Docker running: ${containers.join(", ")}`)
             .child(svg("mods/my-side/globe.svg").size(12).flex_none().text_color(t.ansi4)))),
