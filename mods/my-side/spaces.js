@@ -817,7 +817,7 @@ export class SpaceList {
     const twinRepo = g?.linked && g.branch ? TWIN[g.name] : null;
     const twin = twinRepo ? this.pairs.get(`${twinRepo}\n${g.branch}`) : null;
     const twinTip = twin ? [`${twinRepo}: ${twin.g.branch}`, statusLabel(twin.w.status).text,
-      twin.g.ahead || twin.g.behind ? `↑${twin.g.ahead} ↓${twin.g.behind}` : null,
+      twin.g.ahead ? `↑${twin.g.ahead}` : null, twin.g.behind ? `↓${twin.g.behind}` : null,
       twin.g.dirty ? `${twin.g.dirty} dirty` : null].filter(Boolean).join(" · ") + ". Click to open." : "";
     const twinTone = twin && twin.w.status && twin.w.status !== "idle" ? t[twin.w.status] ?? t.dim : t.dim;
     // Git health: red when this work tree is inside a git dir, yellow when the repo is set up
@@ -897,7 +897,7 @@ export class SpaceList {
           .child(div().size(6).rounded(3).flex_none().bg(tone))
           .child(div().flex_none().text_color(tone).child(label.text))
           .child(div().flex_1().min_w(0).truncate().child(program ? `· ${program}` : ""))
-          .when(sync, el => el.child(div().flex_none().child(`↑${g.ahead} ↓${g.behind}`)))
+          .when(sync, el => el.child(div().flex_none().child([g.ahead > 0 ? `↑${g.ahead}` : null, g.behind > 0 ? `↓${g.behind}` : null].filter(Boolean).join(" "))))
           .when(sync && dirty > 0, el => el.child(div().flex_none().child("·")))
           .when(dirty > 0, el => el.child(div().flex_none().child(`${dirty} dirty`)))
           .when(Boolean(twin), el => el.child(h_flex().id(`space-twin-${w.id}`).flex_none().gap(3).items_center()
