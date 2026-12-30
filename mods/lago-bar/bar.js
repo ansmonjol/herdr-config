@@ -2,7 +2,7 @@
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, setShared, layout, run } from "herdr";
-import { newWorktree, newMainSpace, openPr, openSpace, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
+import { newWorktree, newMainSpace, openPr, openBranch, openSpace, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
 function activeFolder() {
@@ -191,6 +191,7 @@ export default class Bar {
     if (r.op === "review" && r.url) { title = "Review failed"; job = () => openPr(r.url, { argv: ["claude"], task: `/review ${r.url}` }); }
     else if (r.op === "open-pr" && r.url) { title = "Open PR failed"; job = () => openPr(r.url, {}); }
     else if (r.op === "open-path" && r.path) { title = "Open worktree failed"; job = () => openSpace(r.path, { fresh: false, work: {} }); }
+    else if (r.op === "open-branch" && r.folder && r.branch) { title = "Open branch failed"; job = () => openBranch(r.folder, r.branch); }
     if (!job) return;
     cx.spawn(async () => {
       try { await job(); }

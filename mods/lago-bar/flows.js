@@ -1,6 +1,6 @@
 // Worktree and review flows for lago-bar. Needs a live Herdr (herdr-app do, hc, git, gh).
 import { exec, hc, run, home, spaces, panes, shared, setShared, notify } from "herdr";
-import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN, LINKED_REPOS, mergePrs } from "./lib.js";
+import { autoName, worktreePath, prRef, parseWorktrees, findCheckout, FRONT_MAIN, LINKED_REPOS, mergePrs, parseRemoteHeads } from "./lib.js";
 
 export const LOCAL_REPOS = {
   "getlago/lago-front": FRONT_MAIN,
@@ -57,6 +57,20 @@ export async function repoOf(folder) {
 export async function worktreesOf(repo) {
   return parseWorktrees(await gitOrThrow(repo.main, ["worktree", "list", "--porcelain"]))
     .map((w) => (w.main ? { ...w, path: repo.main } : w));
+}
+
+// Local branches, most recently committed first.
+export async function localBranches(repo) {
+  const out = await gitOrThrow(repo.main, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:lstrip=2)", "refs/heads"]);
+  return out.split("\n").filter(Boolean);
+}
+
+// Every branch on origin right now, fetched or not. Unreachable: the last-known ones, `stale`.
+export async function remoteBranches(repo) {
+  const live = await git(repo.main, ["ls-remote", "--heads", "origin"], 15000).catch(() => null);
+  if (live?.ok) return { names: parseRemoteHeads(live.out), stale: false };
+  const known = await gitOrThrow(repo.main, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]);
+  return { names: known.split("\n").filter((b) => b && b !== "HEAD"), stale: true };
 }
 
 // A new worktree must resolve to itself. If git says its top level is elsewhere (a shared
@@ -224,6 +238,24 @@ export async function openPr(url, work = {}) {
     await openSpace(path, { fresh: !found, work });
     const prev = shared("lago.prLinks") ?? {};
     setShared("lago.prLinks", { ...prev, [path]: [...new Set([...(prev[path] ?? []), ref.url])] });
+  } finally {
+    p.done();
+  }
+}
+
+// A worktree and space on a branch that already exists, locally or on origin.
+export async function openBranch(folder, branch) {
+  const parent = originSpace();
+  const p = startPending(`Checking out ${branch}`);
+  try {
+    const repo = await repoOf(folder);
+    if (!repo) throw new Error(`Not a git repository: ${folder}`);
+    const found = findCheckout(await worktreesOf(repo), branch);
+    if (found) return await openSpace(found.path);
+    const dest = worktreePath(home(), repo.name, branch);
+    p.update(`Checking out ${branch}`, { ghost: { key: dest, branch, repoMain: repo.main, parent, path: dest, status: "Checking out…" } });
+    rememberOrigin(dest, parent);
+    await openSpace(await createWorktree(repo, branch, { track: true }), { fresh: true });
   } finally {
     p.done();
   }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRONT_MAIN, autoName, slug, worktreePath, prRef, parseWorktrees, findCheckout, LINKED_REPOS, mergePrs, prLabel } from "../mods/lago-bar/lib.js";
+import { FRONT_MAIN, autoName, slug, worktreePath, prRef, parseWorktrees, findCheckout, LINKED_REPOS, mergePrs, prLabel, parseRemoteHeads, openRows } from "../mods/lago-bar/lib.js";
 
 test("FRONT_MAIN", () => {
   assert.equal(FRONT_MAIN, "/Users/alexandremonjol/Developer/work/lago/front");
@@ -84,4 +84,32 @@ test("prLabel formats", () => {
   assert.equal(prLabel({ repo: "getlago/lago-front", number: 4571, title: "Title", state: "OPEN" }), "front #4571 Title (open)");
   assert.equal(prLabel({ repo: "getlago/lago-api", number: 12, title: "Title", state: "MERGED" }), "api #12 Title (merged)");
   assert.deepEqual(LINKED_REPOS, ["getlago/lago-front", "getlago/lago-api"]);
+});
+
+test("parseRemoteHeads keeps full branch names", () => {
+  assert.deepEqual(parseRemoteHeads("abc\trefs/heads/feat/a\ndef\trefs/heads/main\n"), ["feat/a", "main"]);
+  assert.deepEqual(parseRemoteHeads(""), []);
+});
+
+test("openRows: worktrees only until something is typed", () => {
+  const wts = [{ path: "/r", branch: "main", main: true }];
+  assert.deepEqual(openRows(wts, ["x"], ["y"], " ").rows.map((r) => r.branch), ["main"]);
+});
+
+test("openRows: each branch once, tagged by the closest place it exists", () => {
+  const wts = [{ path: "/w/feat-a", branch: "feat/a", main: false }];
+  const { rows } = openRows(wts, ["feat/a", "feat/b"], ["feat/a", "feat/b", "feat/c"], "FEAT/");
+  assert.deepEqual(rows.map((r) => [r.branch, r.kind]), [["feat/a", "worktree"], ["feat/b", "local"], ["feat/c", "remote"]]);
+});
+
+test("openRows: exact name first, detached worktrees and paths still match", () => {
+  const wts = [{ path: "/w/fix-2", branch: null, main: false }];
+  const { rows } = openRows(wts, ["fix-1"], ["fix"], "fix");
+  assert.deepEqual(rows.map((r) => r.branch), ["fix", null, "fix-1"]);
+});
+
+test("openRows: caps branches and says how many are hidden", () => {
+  const { rows, hidden } = openRows([], [], Array.from({ length: 60 }, (_, i) => `b${i}`), "b", 50);
+  assert.equal(rows.length, 50);
+  assert.equal(hidden, 10);
 });

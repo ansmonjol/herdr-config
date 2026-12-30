@@ -42,7 +42,9 @@ telemetry/, layouts/.state/.
   tinted line numbers, because the shipped 9% olive/red tint is invisible on gruvbox.
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
   name, new git worktree plus space), new_space (new space on the active repo's main checkout,
-  also from a worktree; plain space.new outside git or on another machine), open_worktree (dialog: checkout or PR URL), review
+  also from a worktree; plain space.new outside git or on another machine), open_worktree (dialog:
+  checkout, branch or PR URL; branches show once you type, local ones first, then origin's via an
+  async `git ls-remote`, last-known refs if offline; picking one makes a worktree on it), review
   (cmd-r, same as the "Start a review" button: paste a PR URL, opens a space and asks claude
   to review). Also three t3 buttons (t3:up, t3:open, t3:down), a PR links menu, VS Code
   button and a pending pill. Files: bar.js (default part), open.js, review.js, prs.js,
@@ -57,7 +59,8 @@ telemetry/, layouts/.state/.
   cmd-o / review): my-side draws a placeholder card under that repo until the real space's
   card is listed (or 3 s after a failed flow). A PR's ghost starts as "PR #n" with no path,
   then gets branch and path after `gh pr view`.
-- `lago.request`: `{ op: "review" | "open-pr", url, at }` or `{ op: "open-path", path, at }`, handed from the popups to the bar.
+- `lago.request`: `{ op: "review" | "open-pr", url, at }` or `{ op: "open-path", path, at }` or
+  `{ op: "open-branch", folder, branch, at }`, handed from the popups to the bar.
 - `lago.prLinks`: `{ [worktreePath]: [prUrl, ...] }`, feeds the PR links menu; Clean prunes removed folders.
 - `lago.parents`: `{ [worktreePath]: spaceId }`, the space a worktree was made from (cmd-n, PR opens);
   my-side nests its card there when several spaces share a main checkout, else under the first.
@@ -71,7 +74,7 @@ telemetry/, layouts/.state/.
   some constants (e.g. FRONT_MAIN); keep them in sync by hand.
 - Long flows must run in the Bar copy of lago-bar. Overlays cancel their tasks when
   they close, so the open and review dialogs only validate, then hand the work to the bar
-  via `lago.request` (ops: review, open-pr, open-path) and close. The prs menu opens a URL
+  via `lago.request` (ops: review, open-pr, open-path, open-branch) and close. The prs menu opens a URL
   directly, which is instant. new_worktree runs in a spawned task so the command loop
   keeps reading.
 - Saving a mod hot-reloads it and kills in-flight flows. Do not edit lago-bar while a

@@ -77,3 +77,31 @@ export const prLabel = (pr) => {
   const short = String(pr.repo).split("/").pop().replace(/^lago-/, "");
   return `${short} #${pr.number}${pr.title ? ` ${pr.title}` : ""} (${String(pr.state).toLowerCase()})`;
 };
+
+// `git ls-remote --heads` output -> branch names.
+export const parseRemoteHeads = (out) => String(out).split(/\r?\n/)
+  .map((l) => l.split("\t")[1] ?? "")
+  .filter((ref) => ref.startsWith("refs/heads/"))
+  .map((ref) => ref.slice(11));
+
+// The open dialog's rows: worktrees, then local and remote branches without one. Branches only
+// show once something is typed; an exact name comes first. `hidden`: matches past the limit.
+export const openRows = (worktrees, local, remote, text, limit = 50) => {
+  const wts = worktrees.map((w) => ({ ...w, kind: "worktree", key: w.path }));
+  const q = String(text).trim().toLowerCase();
+  if (!q) return { rows: wts, hidden: 0 };
+  const seen = new Set(worktrees.map((w) => w.branch));
+  const branches = [];
+  for (const [kind, names] of [["local", local], ["remote", remote]]) {
+    for (const branch of names) {
+      if (seen.has(branch)) continue;
+      seen.add(branch);
+      if (branch.toLowerCase().includes(q)) branches.push({ branch, kind, key: `branch:${branch}` });
+    }
+  }
+  const exact = (r) => r.branch?.toLowerCase() === q;
+  const exactFirst = (list) => [...list.filter(exact), ...list.filter((r) => !exact(r))];
+  const shown = exactFirst(branches).slice(0, limit);
+  const matching = wts.filter((w) => `${w.branch ?? ""} ${w.path}`.toLowerCase().includes(q));
+  return { rows: exactFirst([...matching, ...shown]), hidden: branches.length - shown.length };
+};
