@@ -1,8 +1,8 @@
-// The default part: the bar. Also runs the key commands (new_worktree, open_worktree).
+// The default part: the bar. Also runs the key commands (new_worktree, new_space, open_worktree).
 import { svg, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, spaces, panes, notify, openOverlay, exec, theme, shared, setShared, layout, run } from "herdr";
-import { newWorktree, openPr, openSpace, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
+import { newWorktree, newMainSpace, openPr, openSpace, isFront, prsFor, openUrl, openVsCode } from "./flows.js";
 
 // Active folder: the first terminal's live folder in the active space, else where it was made.
 function activeFolder() {
@@ -56,6 +56,11 @@ export default class Bar {
             cx.spawn(async () => {
               try { await newWorktree(folder); } catch (e) { try { fail("New worktree failed", e); } catch {} }
             });
+          }
+          else if (c === "new_space") {
+            // Git runs here only: on another machine, keep Herdr's own new space.
+            if (spaces().find((x) => x.active)?.machine) run("space.new");
+            else await newMainSpace(folder);
           }
           else if (c === "review") {
             if (this.front.front) openOverlay({ mod: "lago-bar", kind: "dialog", width: 360, height: 56, props: { part: "review" } });

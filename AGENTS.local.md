@@ -17,7 +17,8 @@ telemetry/, layouts/.state/.
 - `layouts/my-main.json`: clone of shipped `main` (0.1.21). Differences: the spaces block
   uses mod `my-side` (part `spaces`), and the `tabs-row` is `my-tabs` (part `tabs`),
   `lago-bar`, then `tabs-panels` (`my-tabs` part `panels`), so Files/Changes are rightmost.
-- `keys.json`: changed keys: `cmd-n` lago-bar.new_worktree, `cmd-shift-n` space.new,
+- `keys.json`: changed keys: `cmd-n` lago-bar.new_worktree, `cmd-shift-n` lago-bar.new_space
+  (in `layout:my-main` only; other layouts keep space.new),
   `cmd-o` lago-bar.open_worktree, `cmd-r` lago-bar.review, `cmd-w` pane.close,
   `cmd-shift-w` tab.close.
 - `settings.json`: layout `my-main` options (pane gaps off), dark appearance.
@@ -40,7 +41,8 @@ telemetry/, layouts/.state/.
   use bright ANSI green/red (ansi10/ansi9) at ~22% tint, a 3px solid marker on the left and
   tinted line numbers, because the shipped 9% olive/red tint is invisible on gruvbox.
 - `mods/lago-bar/`: bar in the tab row (place none). Key commands: new_worktree (random
-  name, new git worktree plus space), open_worktree (dialog: checkout or PR URL), review
+  name, new git worktree plus space), new_space (new space on the active repo's main checkout,
+  also from a worktree; plain space.new outside git or on another machine), open_worktree (dialog: checkout or PR URL), review
   (cmd-r, same as the "Start a review" button: paste a PR URL, opens a space and asks claude
   to review). Also three t3 buttons (t3:up, t3:open, t3:down), a PR links menu, VS Code
   button and a pending pill. Files: bar.js (default part), open.js, review.js, prs.js,

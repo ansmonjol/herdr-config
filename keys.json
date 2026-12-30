@@ -62,6 +62,9 @@
     "ctrl-8": "space.select:8",
     "ctrl-9": "space.select:9"
   },
+  "layout:my-main": {
+    "cmd-shift-n": "lago-bar.new_space"
+  },
   "terminal": {
     "cmd-f": "terminal.search",
     "cmd-a": "terminal.select_all",

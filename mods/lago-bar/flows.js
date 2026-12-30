@@ -173,6 +173,15 @@ export async function newWorktree(folder) {
   }
 }
 
+// A new space on the repo's main checkout, whichever of its worktrees is active. Plain space.new
+// starts in the focused terminal's folder, so from a worktree it made another space there.
+// Always a new space (openSpace would select an existing one).
+export async function newMainSpace(folder) {
+  const repo = folder ? await repoOf(folder) : null;
+  if (repo) run("space.new", { folder: repo.main, machine: "" });
+  else run("space.new");
+}
+
 export async function openPr(url, work = {}) {
   const ref = prRef(url);
   if (!ref) throw new Error("Not a GitHub pull request URL");
