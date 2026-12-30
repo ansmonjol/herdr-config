@@ -84,6 +84,10 @@ export async function clean(liveFolders = () => []) {
       const next = Object.fromEntries(Object.entries(links).filter(([k]) => !gone.has(k)));
       if (Object.keys(next).length !== Object.keys(links).length) setShared("lago.prLinks", next);
     }
+    // And which space they were made from.
+    const parents = shared("lago.parents");
+    if (parents && [...gone].some((f) => f in parents))
+      setShared("lago.parents", Object.fromEntries(Object.entries(parents).filter(([k]) => !gone.has(k))));
   } catch {}
   return { removed, failed, busy, kept };
 }

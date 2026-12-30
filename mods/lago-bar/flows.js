@@ -149,7 +149,19 @@ export async function openSpace(path, { fresh = false, work = {}, catchUp = fals
   await doCmd("space.new", ["--folder", path, ...workArgs(work)]);
 }
 
+// The space a new worktree's card goes under in my-side: the active one, or the one the
+// active worktree was itself made from. Read it before any await: the focus may move.
+function originSpace() {
+  const s = spaces().find((x) => x.active);
+  return s ? (shared("lago.parents")?.[s.folder] ?? s.id) : null;
+}
+// By folder, so it is known before the space exists and survives settle and restore.
+function rememberOrigin(path, id) {
+  if (id) setShared("lago.parents", { ...(shared("lago.parents") ?? {}), [path]: id });
+}
+
 export async function newWorktree(folder) {
+  const parent = originSpace();
   const name = autoName();
   const p = startPending(`Creating ${name}`);
   try {
@@ -160,7 +172,8 @@ export async function newWorktree(folder) {
     }
     // my-side draws a placeholder card for `ghost` under the repo until the space is listed.
     const dest = worktreePath(home(), repo.name, name);
-    p.update(`Creating ${name}`, { ghost: { key: dest, branch: name, repoMain: repo.main, path: dest } });
+    p.update(`Creating ${name}`, { ghost: { key: dest, branch: name, repoMain: repo.main, parent, path: dest } });
+    rememberOrigin(dest, parent);
     notify({ title: `Creating ${name}...`, level: "info", timeout: 4000 });
     const path = await createWorktree(repo, name);
     const front = await isFront(path);
@@ -185,12 +198,13 @@ export async function newMainSpace(folder) {
 export async function openPr(url, work = {}) {
   const ref = prRef(url);
   if (!ref) throw new Error("Not a GitHub pull request URL");
+  const parent = originSpace();
   const p = startPending(`Opening PR #${ref.number}`);
   try {
     const local = LOCAL_REPOS[`${ref.owner}/${ref.repo}`];
     if (!local) throw new Error(`No local checkout for ${ref.owner}/${ref.repo}`);
     // my-side's placeholder card (see newWorktree): "PR #n" until gh tells the branch and folder.
-    const ghost = { key: ref.url, branch: `PR #${ref.number}`, repoMain: local, status: "Opening PR…" };
+    const ghost = { key: ref.url, branch: `PR #${ref.number}`, repoMain: local, parent, status: "Opening PR…" };
     p.update(`Opening PR #${ref.number}`, { ghost });
     const gh = await exec("gh", ["pr", "view", ref.url, "--json", "headRefName,isCrossRepository,number,title"], { cwd: local });
     if (gh.code !== 0) throw new Error(gh.stderr?.trim() || "gh pr view failed");
@@ -205,6 +219,7 @@ export async function openPr(url, work = {}) {
     p.update(label, { ghost: { ...ghost, branch: info.headRefName, repoMain: repo.main,
       path: found ? found.path : worktreePath(home(), repo.name, info.headRefName),
       status: found ? "Opening…" : "Checking out…" } });
+    if (!found) rememberOrigin(worktreePath(home(), repo.name, info.headRefName), parent);
     const path = found ? found.path : await createWorktree(repo, info.headRefName, { track: true });
     await openSpace(path, { fresh: !found, work });
     const prev = shared("lago.prLinks") ?? {};

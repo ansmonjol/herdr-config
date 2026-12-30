@@ -53,12 +53,15 @@ telemetry/, layouts/.state/.
 ## Shared state keys (shared() / setShared())
 
 - `lago.pending`: running worktree flow `{ at, label, ghost? }`; the bar shows a pill, cleared
-  when done. `ghost: { key, branch, repoMain, path?, status? }` (cmd-n, and PR opens from
+  when done. `ghost: { key, branch, repoMain, parent, path?, status? }` (cmd-n, and PR opens from
   cmd-o / review): my-side draws a placeholder card under that repo until the real space's
   card is listed (or 3 s after a failed flow). A PR's ghost starts as "PR #n" with no path,
   then gets branch and path after `gh pr view`.
 - `lago.request`: `{ op: "review" | "open-pr", url, at }` or `{ op: "open-path", path, at }`, handed from the popups to the bar.
 - `lago.prLinks`: `{ [worktreePath]: [prUrl, ...] }`, feeds the PR links menu; Clean prunes removed folders.
+- `lago.parents`: `{ [worktreePath]: spaceId }`, the space a worktree was made from (cmd-n, PR opens);
+  my-side nests its card there when several spaces share a main checkout, else under the first.
+  Clean prunes removed folders.
 - `lago.archived`: archived spaces list, written by my-side, readable by other mods.
 - `my-side.settle`: `{ id, at }` space waiting for the confirm dialog to run `my-side.settle`.
 

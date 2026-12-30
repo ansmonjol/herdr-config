@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines, inUse, spaceGit, gitMark, readMarks } from "../mods/my-side/lago.js";
+import { FRONT_MAIN, parseShortstat, isUnder, statusLabel, cleanSummary, ago, vanished, addEntry, repoMainOf, countLines, inUse, spaceGit, gitMark, readMarks, nestRows, ghostIndex } from "../mods/my-side/lago.js";
 
 const H = "/Users/me/.herdr/worktrees";
 
@@ -121,4 +121,34 @@ test("readMarks drops malformed entries", () => {
   assert.deepEqual(readMarks("not json"), {});
   assert.deepEqual(readMarks("[1]"), {});
   assert.deepEqual(readMarks(null), {});
+});
+
+const main = (id, repo = "r") => ({ w: { id, folder: `/${repo}` }, g: { repo, linked: false, repoMain: `/${repo}` } });
+const wt = (id, repo = "r") => ({ w: { id, folder: `/wt/${id}` }, g: { repo, linked: true, repoMain: `/${repo}` } });
+const ids = (rows) => rows.map((r) => r.w.id);
+
+test("nestRows: a worktree goes under the space it was made from", () => {
+  const list = [main("a"), main("b"), wt("x"), wt("y")];
+  assert.deepEqual(ids(nestRows(list, { "/wt/x": "b" })), ["a", "y", "b", "x"]);
+});
+
+test("nestRows: no record, or its space gone, not a main or another repo's: the first main", () => {
+  const list = [main("a"), main("b"), main("o", "other"), wt("x")];
+  for (const parents of [undefined, {}, { "/wt/x": "gone" }, { "/wt/x": "x" }, { "/wt/x": "o" }])
+    assert.deepEqual(ids(nestRows(list, parents)), ["a", "x", "b", "o"]);
+});
+
+test("nestRows: without a main listed, a worktree stays in place", () => {
+  const rows = nestRows([wt("x"), main("o", "other")], { "/wt/x": "o" });
+  assert.deepEqual(ids(rows), ["x", "o"]);
+  assert.equal(rows[0].tree, false);
+});
+
+test("ghostIndex: after the origin space's worktrees, else after the first main's", () => {
+  const rows = nestRows([main("a"), main("b"), main("c"), wt("x"), wt("y")], { "/wt/y": "b" });
+  assert.deepEqual(ids(rows), ["a", "x", "b", "y", "c"]);
+  assert.equal(ghostIndex(rows, "/r", "b"), 4);
+  assert.equal(ghostIndex(rows, "/r", "c"), 5);
+  assert.equal(ghostIndex(rows, "/r", "gone"), 2);
+  assert.equal(ghostIndex(rows, "/none", "b"), -1);
 });

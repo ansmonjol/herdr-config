@@ -91,3 +91,28 @@ export function readMarks(text) {
   }
   return out;
 }
+
+// Space cards in order, each linked worktree under a main checkout's card of its repo: the
+// space it was made from (`parents`: worktree folder -> space id, written by lago-bar), else
+// the repo's first. Rows are { w, g }; nested ones get `tree: true` and `parent`.
+export function nestRows(list, parents) {
+  const mains = new Map(); // repo -> its main checkout's space ids, in order
+  for (const r of list) if (r.g && !r.g.linked) mains.set(r.g.repo, [...(mains.get(r.g.repo) ?? []), r.w.id]);
+  const under = new Map(), top = [];
+  for (const r of list) {
+    const ids = r.g?.linked ? mains.get(r.g.repo) : null;
+    if (!ids) { top.push({ ...r, tree: false }); continue; }
+    const made = parents?.[r.w.folder];
+    const parent = ids.includes(made) ? made : ids[0];
+    under.set(parent, [...(under.get(parent) ?? []), { ...r, tree: true, parent }]);
+  }
+  return top.flatMap((r) => [r, ...(under.get(r.w.id) ?? [])]);
+}
+
+// Where a worktree being made in `repoMain` goes among nestRows' rows: after the last card
+// under `parent` (else under the repo's first main). -1: no main checkout listed.
+export function ghostIndex(rows, repoMain, parent) {
+  const mains = rows.filter((r) => r.g && !r.g.linked && r.g.repoMain === repoMain && !r.w.machine);
+  const main = mains.find((r) => r.w.id === parent) ?? mains[0];
+  return main ? rows.findLastIndex((r) => r === main || r.parent === main.w.id) + 1 : -1;
+}

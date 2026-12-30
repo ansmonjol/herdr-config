@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, nextCommand, notify } from "herdr";
-import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf, inUse, spaceGit, gitMark, readMarks } from "./lago.js";
+import { parseShortstat, countLines, statusLabel, cleanSummary, ago, vanished, repoMainOf, inUse, spaceGit, gitMark, readMarks, nestRows, ghostIndex } from "./lago.js";
 import { archive, archived, clean, herdrWorktrees, isFrontWorktree, record, restore, stopContainer } from "./archive.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -205,7 +205,7 @@ export class SpaceList {
     if (ghostChanged || sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
   }
 
-  // A cmd-n / cmd-o space before it exists: lago-bar puts { key, branch, repoMain, path?, status? }
+  // A cmd-n / cmd-o space before it exists: lago-bar puts { key, branch, repoMain, parent, path?, status? }
   // in shared "lago.pending".ghost (cmd-o learns branch and path after `gh pr view`, so they
   // can change under the same key). The card stays until the space's own card is listed
   // (withGhost drops it), or 3 s after the flow ends without one (it failed).
@@ -227,7 +227,7 @@ export class SpaceList {
     return this.ghost !== was;
   }
 
-  // Puts the ghost card after its repo's cards (local), or last among local ones.
+  // Puts the ghost card after its origin space's worktrees (local), or last among local ones.
   withGhost(rows) {
     const g = this.ghost;
     if (!g) return rows;
@@ -239,14 +239,11 @@ export class SpaceList {
     }
     const local = (r) => (r.w.machine ?? null) === null;
     // Nested (indented) only when the repo's main checkout is listed, like real worktree cards.
-    const tree = rows.some((r) => local(r) && r.g && !r.g.linked && r.g.repoMain === g.repoMain);
-    let at = -1;
-    rows.forEach((r, i) => {
-      if (!local(r)) return;
-      if (!tree || r.g?.repoMain === g.repoMain) at = i;
-    });
+    const nest = ghostIndex(rows, g.repoMain, g.parent);
+    const tree = nest >= 0;
+    const at = tree ? nest : rows.findLastIndex(local) + 1;
     const ghost = { ghost: g, tree, w: { id: "ghost", active: false, machine: null } };
-    return [...rows.slice(0, at + 1), ghost, ...rows.slice(at + 1)];
+    return [...rows.slice(0, at), ghost, ...rows.slice(at)];
   }
 
   ghostRow(g, tree, t, collapsed) {
@@ -620,7 +617,7 @@ export class SpaceList {
       && this.ordering.machines.every(name => ms.some(m => m.name === name && m.layout === "ready"));
   }
 
-  // Spaces in order, each worktree space moved under its main checkout's.
+  // Spaces in order, each worktree space moved under the main checkout's it was made from.
   ordered(sp, ms) {
     const { locations } = spaceLocations(sp, panes());
     const now = Date.now();
@@ -639,23 +636,7 @@ export class SpaceList {
     // Worktrees by repo name and branch: an api card finds the front card of the same branch.
     this.pairs = new Map(list.filter((r) => r.g?.linked && r.g.branch && !r.w.machine)
       .map((r) => [`${r.g.name}\n${r.g.branch}`, r]));
-    const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const nested = (r) => r.g?.linked && mains.has(r.g.repo);
-    const worktrees = new Map();
-    for (const r of list) {
-      if (!nested(r)) continue;
-      if (!worktrees.has(r.g.repo)) worktrees.set(r.g.repo, []);
-      worktrees.get(r.g.repo).push({ ...r, tree: true });
-    }
-    const out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
-    for (const r of list) {
-      if (nested(r)) continue;
-      out.push({ ...r, tree: false });
-      if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
-      placed.add(r.g.repo);
-      for (const k of worktrees.get(r.g.repo) ?? []) out.push(k);
-    }
+    const out = nestRows(list, shared("lago.parents"));
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
